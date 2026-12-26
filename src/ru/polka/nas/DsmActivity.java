@@ -18,7 +18,7 @@ public class DsmActivity extends Activity {
         super.onCreate(b);
         if (getSharedPreferences("app", MODE_PRIVATE).getBoolean("lock", false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         final Syno s; try { s = new Store(this).syno(getIntent().getStringExtra("nas")); } catch (Exception e) { finish(); return; }
-        final String arc = getIntent().getStringExtra("arc"); final String at = getIntent().getStringExtra("at") != null ? getIntent().getStringExtra("at") : s.at(), sid = s.session(); host = Uri.parse(at).getHost();
+        final String arc = getIntent().getStringExtra("arc"); final String at = getIntent().getStringExtra("at") != null ? getIntent().getStringExtra("at") : s.at(), sid = s.session(at); host = Uri.parse(at).getHost();
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); l.setBackgroundColor(0xFF14171F); l.setFitsSystemWindows(true);
         LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
         TextView t = new TextView(this); t.setText(arc != null ? "ARC Control" : "DSM целиком"); t.setTextColor(0xFFF3F4FA); t.setTextSize(17); int d = Math.round(getResources().getDisplayMetrics().density * 16); t.setPadding(d, 0, d, 0);

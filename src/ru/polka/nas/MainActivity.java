@@ -202,7 +202,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "remove": case "logout": {
                 String id = a.getString("id");
                 if (id.equals(Backup.prefs(this).getString("nas", "")) && Backup.prefs(this).getBoolean("on", false)) Backup.configure(this, Backup.json(this).put("on", false), id);
-                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Motion.forget(this, id); Past.file(getFilesDir(), id).delete();
+                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Motion.forget(this, id); Past.file(getFilesDir(), id).delete(); Said.forget(Said.file(getFilesDir(), id));
                 Syno s = store.forget(id); final Syno gone = s; runOnUiThread(new Runnable() { public void run() { if (gone != null && !MusicService.list.isEmpty() && MusicService.list.get(0).api == gone) MusicService.command("stop", 0); } }); if (m.equals("remove")) store.remove(id);
                 DocsProvider.changed(this); StatusWidget.draw(this);
                 if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) s.logout();
@@ -230,6 +230,9 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "news": Fresh.set(this, a.getBoolean("on"), a.optBoolean("push")); if (a.optBoolean("push")) askNotes(); return Fresh.json(this);
             case "newsLook": Fresh.schedule(this); Fresh.look(this, a.optBoolean("force")); return Fresh.json(this);
             case "newsSeen": Fresh.seen(this, a.getString("ver")); return null;
+            case "said": return Said.read(Said.file(getFilesDir(), store.currentId()));
+            case "saidClear": Said.forget(Said.file(getFilesDir(), store.currentId())); return null;
+            case "story": return need().story();
             case "docs": app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
             case "offAdd": Offline.add(this, store.currentId(), a.getString("path")); askNotes(); Offline.inApp(getApplicationContext()); return Offline.json(this);
             case "offRemove": Offline.remove(this, store.currentId(), a.getString("path")); return Offline.json(this);
@@ -400,7 +403,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "certImport": need().importCert(small(a.getInt("key")), small(a.getInt("cert")), a.isNull("inter") ? null : small(a.getInt("inter")), a.optString("id"), a.optString("desc"), a.optBoolean("def")); return null;
             case "dsm": {
                 Syno s = need(); s.call("SYNO.DSM.Network", 1, "list", new LinkedHashMap<String, String>()); // makes sure the session is alive
-                final Intent i = new Intent(this, DsmActivity.class).putExtra("nas", store.currentId()).putExtra("at", s.desk()); if (a.has("arc")) i.putExtra("arc", a.getString("arc")).putExtra("dark", a.optBoolean("dark", true));
+                final String desk = s.desk(); s.ready(desk); final Intent i = new Intent(this, DsmActivity.class).putExtra("nas", store.currentId()).putExtra("at", desk); if (a.has("arc")) i.putExtra("arc", a.getString("arc")).putExtra("dark", a.optBoolean("dark", true));
                 runOnUiThread(new Runnable() { public void run() { startActivity(i); } }); return null;
             }
             case "pick": pick(a.getString("kind")); return null;

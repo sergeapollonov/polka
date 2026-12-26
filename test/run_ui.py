@@ -43,6 +43,9 @@ def handle(page,m,a):
         for n in NAS:
             if n["id"]==a["id"]: n["signed"]=False
         return state()
+    if m=="said": return st.get("said",[])
+    if m=="saidClear": st["said"]=[]; return None
+    if m=="story": return "сеансов 1, повторных входов 0"
     if m=="news": NW.update(asked=True,on=a["on"],push=bool(a.get("push"))); return NW
     if m=="newsLook":
         st["looks"]=st.get("looks",0)+1
@@ -161,7 +164,7 @@ def main():
         except Exception as e: return {"ok":False,"v":str(e)}
     pg.expose_binding("pyN",nat); pg.add_init_script("window.polkaNative={call:(i,m,a)=>pyN(m,a).then(r=>{__polka.res(i,r.ok,r.v);if('mus' in r)__polka.ev('music',r.mus)})}")
     ev=lambda n,v:pg.evaluate("([n,v])=>__polka.ev(n,v)",[n,v]); shot=lambda n:(pg.wait_for_timeout(350),pg.screenshot(path=f"/tmp/s/{n}.png"))
-    T=lambda s,**k:pg.get_by_text(s,**k).first; B=lambda s,**k:pg.get_by_role("button",name=s,**k).first; names=lambda:pg.eval_on_selector_all(".row .nm,.cell .nm,.dirr .nm","e=>e.map(x=>x.textContent)")
+    T=lambda s,**k:pg.get_by_text(s,**k).first; B=lambda s,**k:pg.get_by_role("button",name=s,**k).first; names=lambda:pg.eval_on_selector_all(".row .nm,.cell .nm,.box .nm","e=>e.map(x=>x.textContent)")
     def ck(x,n): print("PASS" if x else "FAIL",n)
     D=lambda s:pg.locator(".dock nav button",has_text=s); back=lambda:(pg.evaluate("__polka.back()"),pg.wait_for_timeout(300)); W=pg.wait_for_timeout
     pg.goto("https://polka.local/index.html"); shot("01login"); B("192.168.1.10").click(); ck(pg.get_by_label("Адрес NAS").input_value()=="https://192.168.1.10:5001","NAS found in the network")
@@ -181,7 +184,7 @@ def main():
     pg.locator("#list").evaluate("e=>e.scrollTop=9999"); B("Терминал").click(); T("Первое подключение").wait_for(); W(250); shot("09key"); B("Доверять").click(); W(400)
     ev("tty","\x1b[1;32manna@SA6400\x1b[0m:\x1b[1;34m~\x1b[0m$ df -h\r\nFilesystem         Size  Used Avail Use% Mounted on\r\n/dev/md0           7.9G  1.9G  5.9G  25% /\r\n/dev/vg1/volume_1   13T  7.0T  5.7T  56% /volume1\r\n/dev/vg2/volume_2   15T   14T  1.1T  93% /volume2\r\n\x1b[1;32manna@SA6400\x1b[0m:\x1b[1;34m~\x1b[0m$ "); W(300); shot("09term"); ck("volume_1" in pg.locator(".xterm-rows").inner_text(),"terminal draws"); ck("ttyAck" in [c[0] for c in st["calls"][-6:]],"output is paced")
     pg.locator(".tin input").fill("uptime"); pg.keyboard.press("Enter"); [W(50) for _ in range(40) if ("ttyIn",{"s":"uptime\r"}) not in st["calls"][-6:]]; ck(st["calls"].count(("ttyIn",{"s":"uptime\r"}))==1,"command sent"); ev("tty","\r\nPassword: "); W(100); ck(pg.locator(".tin input").get_attribute("type")=="password","password is masked"); pg.locator(".tin input").fill("secret"); pg.keyboard.press("Enter"); W(60); ck("secret" not in pg.evaluate("T.hist.join()") and "uptime" in pg.evaluate("T.hist.join()"),"password stays out of the history"); B("Ctrl+C").click(); W(60); ck(st["calls"][-1]==("ttyIn",{"s":"\x03"}),"Ctrl+C"); back(); ck(any(c[0]=="sshEnd" for c in st["calls"][-3:]),"back closes the session"); W(200)
-    pg.locator(".acts8 button",has_text="Уведомления").click(); pg.get_by_label("Следить за состоянием").click(); W(200); ck(WT["on"],"alerts on"); shot("09watch"); back()
+    pg.locator(".acts8 button",has_text="Уведомления").click(); W(300); ck(until(pg,lambda:pg.locator(".said").count()==4,3000),"received notifications: those of DSM"); B("Настроить").click(); pg.get_by_label("Следить за состоянием").click(); W(200); ck(WT["on"],"alerts on"); shot("09watch"); back(); W(200); back()
     # DSM settings
     GO=lambda:pg.locator(".sh .btn.go,.sh .btn.del").last.click()
     O=lambda n:pg.locator(".spage").first.locator(".opt",has_text=n).first
@@ -250,7 +253,7 @@ def main():
     B("Действия: Скан").click(); B("Переименовать").click(); W(200); pg.get_by_label("Имя").last.fill("полис.pdf"); pg.locator(".sh .btn.go").click(); T("полис.pdf").wait_for(); ck("/Документы/полис.pdf" in M.FS,"rename"); W(200)
     r=pg.locator(".row",has_text="заметки.txt"); r.scroll_into_view_if_needed(); W(200); pg.locator("#list").evaluate("e=>e.scrollTop=9999"); W(200); bb=r.bounding_box(); pg.mouse.move(bb["x"]+100,bb["y"]+20); pg.mouse.down(); W(600); pg.mouse.up(); ck(T("Выбрано: 1").is_visible(),"release keeps selection"); pg.locator(".row",has_text="Список дисков").click(); shot("26select")
     pg.locator(".caps button",has_text="Удалить").click(); pg.locator(".sh .btn.del").click(); W(900); ck("/Документы/заметки.txt" not in M.FS,"delete")
-    pg.locator("#list").evaluate("e=>e.scrollTop=0"); B("Действия: Договоры").click(); B("Хранить на телефоне").click(); W(200); shot("26off"); pg.locator(".sh .btn.go").click(); W(300); ck(OF["list"][0]["path"]=="/Документы/Договоры" and pg.locator(".dirr",has_text="На телефоне").count()==1,"folder kept on the phone")
+    pg.locator("#list").evaluate("e=>e.scrollTop=0"); B("Действия: Договоры").click(); B("Хранить на телефоне").click(); W(200); shot("26off"); pg.locator(".sh .btn.go").click(); W(300); ck(OF["list"][0]["path"]=="/Документы/Договоры" and pg.locator(".box",has_text="На телефоне").count()==1,"folder kept on the phone")
     OFF[0]=True; T("Договоры").click(); T("Нет связи с NAS").wait_for(); shot("26offline"); ck(names()==["Договор.pdf"],"offline copy shown without a connection"); T("Договор.pdf").click(); W(100); ck(st["calls"][-1][0]=="offOpen","offline file opens"); ck(pg.get_by_role("button",name="Загрузить",exact=True).count()==0,"no upload while offline"); OFF[0]=False; back(); T("Квартира").wait_for()
     B("Загрузить",exact=True).click(); B("Скан документа").click(); W(300); shot("26scan0"); B("Снять").click(); W(50); ck(st["calls"][-1][0]=="scanShoot","camera opens"); ev("scanPage",{"id":"a.jpg","w":600,"h":800,"corners":[.15,.11,.83,.15,.9,.9,.1,.86]}); W(400); shot("26scan1"); c0=pg.locator(".corner").nth(0).bounding_box(); pg.mouse.move(c0["x"]+24,c0["y"]+24); pg.mouse.down(); pg.mouse.move(c0["x"]+44,c0["y"]+54,steps=3); pg.mouse.up(); ck(pg.evaluate("Z.pages[0].corners[0]")>.18,"corner can be dragged"); ev("scanPage",{"id":"b.jpg","w":600,"h":800,"corners":[.15,.11,.83,.15,.9,.9,.1,.86]}); W(200); B("Результат").click(); W(400); shot("26scan2"); pg.evaluate("__polka.back()"); W(300); ck(T("Закрыть без сохранения?").is_visible(),"pages are not lost by accident"); pg.locator(".sh .btn",has_text="Отмена").click(); W(300)
     B("Сохранить PDF").click(); W(300); pg.locator(".sh .btn.go").click(); T("К загрузке").wait_for(); W(400); c=[x for x in st["calls"] if x[0]=="scanSave"][-1][1]; ck(len(c["pages"])==2 and c["name"].endswith(".pdf") and pg.locator(".row",has_text="Скан").count()==1,"scan goes to the upload screen"); pg.evaluate("__polka.back()"); W(300)
@@ -274,7 +277,7 @@ def main():
     pg.locator(".acts8 button",has_text="Контейнеры").click(); pg.locator(".spage .row").first.wait_for(); back(); H(1); pg.locator(".acts8 button",has_text="Контейнеры").click(); W(300); ck(pg.locator(".spage .row").count()==0,"page hangs"); H(0); ev("net",True); pg.locator(".spage .row",has_text="jellyfin").wait_for(); ck(True,"open page loads by itself"); back()
     D("Заметки").click(); W(400); H(1); pg.evaluate("Q.list=null;Q.at=0;draw()"); W(300); H(0); ev("net",True); pg.locator(".ncard").first.wait_for(); ck(True,"notes load by themselves"); H(1); pg.evaluate("Object.keys(localStorage).filter(k=>k.includes(':n:')).forEach(k=>localStorage.removeItem(k))"); T("Грядки на даче").click(); W(300); H(0); ev("net",True); pg.locator(".nbody b").wait_for(); ck(True,"open note loads by itself"); back()
     D("Фото").click(); W(500); H(1); pg.evaluate("void photosReload()"); W(300); ck(pg.locator(".tile").count()==0,"photos hang"); H(0); ev("net",True); pg.locator(".tile img.ok").first.wait_for(); ck(True,"photos load by themselves")
-    D("Файлы").click(); W(300); OFF[0]=True; pg.evaluate("void go('/Документы/Квартира')"); T("NAS не отвечает").first.wait_for(); OFF[0]=False; pg.locator(".row,.dirr").first.wait_for(timeout=12000) if 0 else W(7500); ck(pg.get_by_text("NAS не отвечает").count()==0,"a failed folder comes back without any event"); pg.evaluate("void go('')"); W(400); D("NAS").click(); W(300)
+    D("Файлы").click(); W(300); OFF[0]=True; pg.evaluate("void go('/Документы/Квартира')"); T("NAS не отвечает").first.wait_for(); OFF[0]=False; pg.locator(".row,.box").first.wait_for(timeout=12000) if 0 else W(7500); ck(pg.get_by_text("NAS не отвечает").count()==0,"a failed folder comes back without any event"); pg.evaluate("void go('')"); W(400); D("NAS").click(); W(300)
     # wide screens
     R=lambda s:pg.locator(".rail button[data-t]",has_text=s)
     for nm,w,hh in (("fold",856,945),("land",792,360),("tab",1280,800),("port",800,1280)):

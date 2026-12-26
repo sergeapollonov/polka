@@ -326,3 +326,7 @@ label.f small{display:block;margin-top:5px;font-size:13.5px}label.f select{displ
 .filer{min-height:56px;padding-top:4px;padding-bottom:4px}.dirr{min-height:48px;padding-top:0;padding-bottom:0}.dirr .txt{display:flex;align-items:baseline;gap:12px}.dirr .nm{flex:1;min-width:0}.dirr .mt{flex:none;font-size:12.5px}
 .dirr{min-height:44px}.dirr .txt{align-items:center}.dirr .nm{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.2}.dirr .gl{height:36px}.dirr .gl .dir{inset:8px 9px 5px 8px}.dirr .ib{height:44px}.filer .gl{height:46px}
 .desk .files .dirr .nm{white-space:nowrap;display:block}
+.said{align-items:center}.said .nm{font-size:15px;line-height:1.35;margin-bottom:2px}.said>svg{flex:none;color:var(--soft);margin-right:10px}.sh .seg{margin:4px 0 10px}
+.row.long.said .nm,.row.long.said .mt{white-space:normal;overflow-wrap:anywhere}
+.said.new{background:var(--tint)}
+.card2.pads{margin:0 14px 12px;width:auto}

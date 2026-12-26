@@ -44,7 +44,9 @@ class H(BaseHTTPRequestHandler):
             raw=re.search(rb'name="file"; filename="([^"]*)"',b).group(1).decode(); q["_f"]=(raw,parts[-1].get_payload(decode=True))
         else: q.update(parse_qsl(b.decode(),keep_blank_values=True))
         s.go(q)
+    def who(s): return "phone" if (s.headers.get("Host") or "").startswith("127.") else "router" # through the outside address a router stands in between
     def go(s,q):
+        if TIED["notls"] and s.who()=="phone" and s.server.server_address[1]==5904: s.close_connection=True; s.connection.close(); return
         if s.path.startswith("/webman/pingpong.cgi"):
             import hashlib
             if getattr(s.server,"tunnel",False) and "type=tunnel" not in (s.headers.get("Cookie") or ""): s.send_response(307); s.send_header("Location","https://elsewhere/"); s.send_header("Content-Length","0"); return s.end_headers()
@@ -60,9 +62,13 @@ class H(BaseHTTPRequestHandler):
             if q["account"]=="otp" and q.get("device_id")!="DEV":
                 if not q.get("otp_code"): return s.er(403)
                 if q["otp_code"]!="123456": return s.er(404)
-            SID["n"]+=1; SID["ok"]=f"sid{SID['n']}"; return s.ok({"sid":SID["ok"],"synotoken":"T","did":"DEV"})
+            SID["n"]+=1; SID["ok"]=f"sid{SID['n']}"; TIED["of"][SID["ok"]]=s.who(); return s.ok({"sid":SID["ok"],"synotoken":"T","did":"DEV"})
         q.setdefault("_sid",(s.headers.get("Cookie") or "").replace("id=",""))
-        if q.get("_sid")!=SID["ok"] or not SID["ok"]: return s.er(119)
+        if TIED["on"]:
+            w=TIED["of"].get(q.get("_sid")); TIED["bad"]+=w!=s.who()
+            if w is None: return s.er(119)
+            if w!=s.who(): return s.er(150)
+        elif q.get("_sid")!=SID["ok"] or not SID["ok"]: return s.er(119)
         if SID.get("moved")==q["_sid"]: return s.er(150)
         if a.split(".")[1]!="FileStation": return extra(s,q,a,m)
         A=a.split(".")[-1]
@@ -151,7 +157,7 @@ class H(BaseHTTPRequestHandler):
             assert J("taskid")=="x1"; return s.ok({"finished":True,"progress":1})
         s.er(103)
 import datetime,random,time,io
-EXTRA=["SYNO.Core.System","SYNO.Core.System.Utilization","SYNO.Storage.CGI.Storage","SYNO.DSM.Network","SYNO.Core.Package","SYNO.Core.Package.Control","SYNO.Docker.Container","SYNO.Core.CurrentConnection","SYNO.Core.SyslogClient.Log","SYNO.Core.Upgrade.Server"]+[f"SYNO.{t}.{x}" for t in("Foto","FotoTeam") for x in "Browse.Item Browse.Timeline Browse.Album Browse.NormalAlbum Browse.Person Browse.Geocoding Search.Search Thumbnail Download Upload.Item".split()]
+EXTRA=["SYNO.Core.System","SYNO.Core.System.Utilization","SYNO.Storage.CGI.Storage","SYNO.DSM.Network","SYNO.Core.Package","SYNO.Core.Package.Control","SYNO.Docker.Container","SYNO.Core.CurrentConnection","SYNO.Core.SyslogClient.Log","SYNO.Core.Upgrade.Server","SYNO.Core.DSMNotify","SYNO.Core.DSMNotify.Strings"]+[f"SYNO.{t}.{x}" for t in("Foto","FotoTeam") for x in "Browse.Item Browse.Timeline Browse.Album Browse.NormalAlbum Browse.Person Browse.Geocoding Search.Search Thumbnail Download Upload.Item".split()]
 def ranged(s,b):
     a,z=re.match(r"bytes=(\d+)-(\d*)",s.headers["Range"]).groups(); a=int(a); z=int(z) if z else len(b)-1; c=b[a:z+1]
     s.send_response(206); s.send_header("Content-Type","application/octet-stream"); s.send_header("Content-Length",str(len(c))); s.send_header("Content-Range",f"bytes {a}-{z}/{len(b)}"); s.end_headers(); s.wfile.write(c)
@@ -168,7 +174,7 @@ DISKS=[dk(1,"ST4000VN006",T4,33,"reuse_1"),dk(2,"ST2000VN004",T2,35,"reuse_1"),d
 PK={"SynologyPhotos":["Synology Photos","1.8.2","running"],"FileStation":["File Station","1.4.1","running"],"ContainerManager":["Container Manager","24.0.2","running"],"HyperBackup":["Hyper Backup","4.1.2","stop"]}
 DC={"adguard":["adguard/adguardhome:latest","running"],"jellyfin":["jellyfin/jellyfin:latest","running"],"test-db":["postgres:16","exited"]}
 CERTIN={}
-CONF={"Core.Terminal":dict(enable_ssh=False,enable_telnet=False,ssh_port=22,forbid_console=False,ssh_cipher=["a","b"]),"Core.Web.DSM":dict(http_port=5000,https_port=5001,enable_https=True,enable_https_redirect=False,enable_hsts=False,fqdn=None,server_header="nginx"),
+CONF={"Core.Security.AutoBlock":dict(enable=False,attempts=10,within_mins=5,expire_day=0),"WebDAV.Common":dict(enable_anonymous=False,enable_customized_max_connections=False,enable_depth_infinity=False,enable_http=True,enable_https=False,http_port=5005,https_port=5006,max_connections=32),"Core.Terminal":dict(enable_ssh=False,enable_telnet=False,ssh_port=22,forbid_console=False,ssh_cipher=["a","b"]),"Core.Web.DSM":dict(http_port=5000,https_port=5001,enable_https=True,enable_https_redirect=False,enable_hsts=False,fqdn=None,server_header="nginx"),
 "Core.User.PasswordPolicy":dict(enable_reset_passwd_by_email=False,password_must_change=False,strong_password=dict(exclude_username=True,history_num=0,included_numeric_char=True,included_special_char=False,min_length=8,min_length_enable=True,mixed_case=True)),"Core.User.PasswordExpiry":dict(password_expire_enable=False,mail_notification_days=""),"Core.SNMP":dict(enable_snmp=False,rocommunity="",stuck=False)}
 SH=[dict(name=n,desc=d,vol_path="/volume1",is_usb_share=False,hidden=False,encryption=0,enable_recycle_bin=True) for n,d in [("Документы",""),("photo","Общие фото"),("backup","Копии")]]
 US=[dict(name=n,description=d,email="",expired=e,cannot_chg_passwd=False,passwd_never_expire=True) for n,d,e in [("admin","System default user","now"),("otp","","normal"),("anna","Планшет","normal")]]
@@ -176,7 +182,7 @@ GR={"administrators":["admin","otp"],"users":["admin","otp","anna"],"семья"
 CE=[dict(id="aa",desc="",is_default=True,valid_till="Mar 12 10:00:00 2027 GMT",subject=dict(common_name="nas.example",sub_alt_name=["nas.example"]),issuer=dict(common_name="R11",organization="Let's Encrypt"),services=[dict(display_name="DSM Desktop Service",service="default",owner="root",isPkg=False,subscriber="system")]),dict(id="bb",desc="Старый",is_default=False,valid_till="Jan 02 10:00:00 2026 GMT",subject=dict(common_name="synology"),issuer=dict(common_name="Synology"),services=[])]
 PX=[]; QS=[]
 EXTRA+=["SYNO."+n for n in CONF]+["SYNO.Core.Share","SYNO.Core.Share.Permission","SYNO.Core.User","SYNO.Core.User.Group","SYNO.Core.Group","SYNO.Core.Group.Member","SYNO.Core.TaskScheduler","SYNO.Core.Certificate","SYNO.Core.Certificate.CRT","SYNO.Core.Certificate.Service","SYNO.Core.AppPortal.ReverseProxy"]
-JSONF={"SYNO.Core.Terminal","SYNO.Core.SNMP","SYNO.Core.Certificate.CRT"} # these want strings in quotes
+JSONF={"SYNO.Core.DSMNotify","SYNO.Core.DSMNotify.Strings","SYNO.Core.Terminal","SYNO.Core.SNMP","SYNO.Core.Certificate.CRT"} # these want strings in quotes
 NB=[dict(object_id="1_A",title="",preset=True,stack="",items=[]),dict(object_id="1_B",title="Дача",preset=False,stack="",items=[])]
 CBX='<input class="syno-notestation-editor-checkbox" src="data:x" type="image">'
 NT={}
@@ -342,6 +348,7 @@ def extra(s,q,a,m):
     if n=="Core.QuickConnect" and q["method"]=="get": return s.ok({"enabled":True,"server_alias":"mynas"})
     if n=="Core.Upgrade.Server": return s.ok({"update":{"available":bool(NEXT[0]),"version":NEXT[0]}})
     s.er(102)
+TIED=dict(on=False,of={},notls=False,bad=0) # as DSM does it: a session belongs to the address it was opened from
 def serve(port,cert=None):
     v=ThreadingHTTPServer(("127.0.0.1",port),H)
     if cert: c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(cert); v.socket=c.wrap_socket(v.socket,server_side=True)
@@ -453,6 +460,9 @@ def extra(s,q,a,m):
     if n=="Docker.Container" and m in("stop","start","delete"):
         DK.append((m,json.loads(q["name"]),q.get("preserve_profile")))
         if m=="delete": assert q["preserve_profile"]=="true" and q["force"]=="false"; return s.ok()
+    if n=="Core.DSMNotify": assert q["action"]=='"load"',q; return s.ok({"items":[dict(time=int(now-900),level="NOTIFICATION_WARN",title="IPBlocked",className="SYNO.SDS.MailPlusServer.Instance",isEncoded=False,msg=['{"%IP%":"186.239.41.74","%HOSTNAME%":"SA6400","%APP%":"MailPlus Server","DESKTOP_NOTIFY_CLASSNAME":"x"}']),dict(time=int(now-9000),level="NOTIFICATION_INFO",title="UPSConnected",className="",msg=['{"%HOSTNAME%":"SA6400"}']),dict(time=int(now-99000),level="NOTIFICATION_ERROR",title="VolLow",className="",msg=['{"%VOL%":"%_V% 1","%_V%":"dsm:volume:volume","%HOSTNAME%":"<b>SA</b>"}']),dict(time=int(now-199000),level="NOTIFICATION_INFO",title="Скрипт отработал",className="",msg=["Скопировано 5 файлов"])]})
+    if n=="Core.DSMNotify.Strings":
+        p=json.loads(q["pkgName"]); return s.ok({"UPSConnected":dict(title="x",msg="ИБП подключен к %HOSTNAME%",level="i"),"VolLow":dict(title="x",msg="%VOL% на %HOSTNAME%: мало места. %PRE_APP_LINK%Открыть%POST_APP_LINK%<br>",level="e")} if p=="dsm" and "rus" in q["lang"] else {"IPBlocked":dict(title="x",msg="IP-адрес [%IP%] заблокирован на %HOSTNAME% через %APP%",level="w")} if p=="SynologyPhotos" else {})
     if n=="Core.SyslogClient.Log" and q.get("logtype")=="connection": return s.ok({"items":[{"time":"2026/12/25 00:01:00","descr":"User [anna] from [192.168.1.44] signed in to [DSM] successfully via [password].","level":"info","who":"anna"},{"time":"2026/12/24 23:00:00","descr":"User [admin] from [203.0.113.7] failed to sign in to [DSM] via [password] due to authorization failure.","level":"warn","who":"admin"}],"total":2})
     if n.endswith("Browse.Folder"): assert json.loads(q["id"])==1; return s.ok({"folder":{"id":1,"name":"/Camera","parent":0}})
     return old6(s,q,a,m)
