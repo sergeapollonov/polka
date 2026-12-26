@@ -320,3 +320,9 @@ label.f small{display:block;margin-top:5px;font-size:13.5px}label.f select{displ
 .dim_{margin:2px 0 8px;font-size:13px;color:var(--soft)}
 .dirp>span.dimg{flex:none;width:46px;height:46px;border-radius:12px;overflow:hidden;background:var(--sunk);display:grid;place-items:center}.dimg img{width:100%;height:100%;object-fit:cover}.dimg svg{width:22px;height:22px}.dirp small{overflow-wrap:anywhere}
 .newv{display:block;min-height:44px;margin:2px 0 -8px;padding:0;border:0;background:none;color:var(--link,var(--accent,var(--g1)));font:inherit;font-weight:650;text-align:left}
+/* A row that does not open anything has no other place to show the rest. */
+.spage div.row .mt,.spage div.row .nm{white-space:normal;overflow-wrap:anywhere}
+/* The list of files: folders in one line, files in two, everything narrower than the tiles. */
+.filer{min-height:56px;padding-top:4px;padding-bottom:4px}.dirr{min-height:48px;padding-top:0;padding-bottom:0}.dirr .txt{display:flex;align-items:baseline;gap:12px}.dirr .nm{flex:1;min-width:0}.dirr .mt{flex:none;font-size:12.5px}
+.dirr{min-height:44px}.dirr .txt{align-items:center}.dirr .nm{white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.2}.dirr .gl{height:36px}.dirr .gl .dir{inset:8px 9px 5px 8px}.dirr .ib{height:44px}.filer .gl{height:46px}
+.desk .files .dirr .nm{white-space:nowrap;display:block}

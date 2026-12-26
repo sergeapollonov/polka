@@ -10,7 +10,7 @@ def go(pg,ck,W,T,B,D,back,ev,shot,errs):
         r=real(p,m,a)
         if m=="boot" and st.get("boot"): r=dict(r,jump=st["boot"])
         return r
-    g["handle"]=h2; pg.reload(); W(1500); ck(pg.locator(".spage .clog").count()==1,"started by a container shortcut"); back(); D("Файлы").click(); W(800); ck(pg.locator("#list .box").count()>0,"and the files are there afterwards"); st["boot"]=None
+    g["handle"]=h2; pg.reload(); W(1500); ck(pg.locator(".spage .clog").count()==1,"started by a container shortcut"); back(); D("Файлы").click(); W(800); ck(pg.locator("#list .dirr").count()>0,"and the files are there afterwards"); st["boot"]=None
     # map: change of the space while it is being read, then leaving half way
     D("Фото").click(); W(500); pg.evaluate("void(()=>{const o=polkaNative.call;polkaNative.call=(i,m,a)=>m==='api'&&a.includes('gps')?setTimeout(()=>o(i,m,a),window.slow||0):o(i,m,a);window.slow=120})()")
     pg.evaluate("F.view='map';draw()"); W(700); pg.evaluate("F.space='SYNO.FotoTeam';photosReload()"); W(300); idle(); W(500); idle(); ck(pg.evaluate("G2.for.endsWith('SYNO.FotoTeam')&&G2.full&&G2.pts.length")==gps(0),"map: the other space is read after a switch half way")

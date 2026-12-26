@@ -96,7 +96,7 @@ let held = false; // a long press redraws the list under the finger, so the clic
 document.addEventListener('pointerdown', () => { held = false; }, true);
 /* o: sort, grid, key(f), sel (Set or null), tap(f), hold(f), more(f), sub(f) */
 function drawList(list, o) {
-  const box = h('div'); let at = 0, last = null, wrap = box; const max = list.reduce((m, f) => f.dir ? m : Math.max(m, f.size), 1), count = {}; let boxed = false;
+  const box = h('div'); let at = 0, last = null, wrap = box; const max = list.reduce((m, f) => f.dir ? m : Math.max(m, f.size), 1), count = {};
   list.forEach(f => { const g = groupOf(f, o.sort); count[g] = (count[g] || 0) + 1; });
   const end = h('div', { className: 'pad' });
   const one = f => {
@@ -107,14 +107,14 @@ function drawList(list, o) {
     const meta = o.sub ? o.sub(f) : [f.dir ? '' : h('b', null, bytes(f.size)), when(f.mtime)];
     const p = { role: o.sel ? 'checkbox' : 'button', tabIndex: 0, 'aria-label': f.name + (f.dir ? ', папка' : ', ' + bytes(f.size)), 'aria-checked': o.sel ? String(!!on) : null, on: press, 'data-k': o.key(f) };
     if (o.grid) return h('div', { ...p, className: 'cell' + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, f.dir ? '' : bytes(f.size)), o.sel && tick(on));
-    if (f.dir && !o.sub) return h('div', { ...p, className: 'box' + (on ? ' sel' : '') }, h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, !f.off && offOf(f.path) ? 'На телефоне' : when(f.mtime).split(',')[0])), o.sel ? tick(on) : o.more && h('button', { className: 'ib', 'aria-label': 'Действия: ' + f.name, on: { click: e => { e.stopPropagation(); o.more(f); }, pointerdown: e => e.stopPropagation() } }, ic('more')));
-    return h('div', { ...p, className: 'row' + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, meta),
+    const lean = f.dir && !o.sub; // a folder needs one line, so that many of them fit on the screen
+    return h('div', { ...p, className: 'row' + (o.sub ? '' : lean ? ' dirr' : ' filer') + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, lean ? !f.off && offOf(f.path) ? 'На телефоне' : when(f.mtime).split(',')[0] : meta),
       o.sort.by === 'size' && !f.dir && f.size / max >= 0.01 && h('span', { className: 'weigh', style: { width: Math.max(1, f.size / max * 100) + '%' } })),
       o.sel ? tick(on) : o.more && h('button', { className: 'ib', 'aria-label': 'Действия: ' + f.name, on: { click: e => { e.stopPropagation(); o.more(f); }, pointerdown: e => e.stopPropagation() } }, ic('more')));
   };
   const more = n => { const stop = Math.min(list.length, at + n);
     for (; at < stop; at++) { const f = list[at], g = groupOf(f, o.sort);
-      const b = !!f.dir && !o.grid && !o.sub; if (g !== last || b !== boxed) { const same = g === last; boxed = b; last = g; if (g && !same) box.append(h('div', { className: 'group' }, g, h('span', null, count[g]))); wrap = box; if (b) box.append(wrap = h('div', { className: 'boxes' })); if (o.grid) box.append(wrap = h('div', { className: 'grid' })); }
+      if (g !== last || !at) { last = g; if (g) box.append(h('div', { className: 'group' }, g, h('span', null, count[g]))); wrap = box; if (o.grid) box.append(wrap = h('div', { className: 'grid' })); }
       wrap.append(one(f)); } };
   more(120);
   const root = h('div', null, box, end);
@@ -247,12 +247,12 @@ function fileOpts(f, run) { const top = !S.path && !S.found;
     !top && [opt('edit', 'Переименовать', '', run(() => doRename(f))), opt('move', 'Переместить', '', run(() => doMove([f], true))), opt('copy', 'Скопировать', '', run(() => doMove([f], false))),
       S.found && opt('folder', 'Показать в папке', '', run(() => go(dirOf(f.path)))), opt('trash', 'Удалить', '', run(() => doDelete([f])), 'bad')]];
 }
-function chooseDir(title, action, start) {
+function chooseDir(title, action, start, last) {
   return new Promise(r => sheet(s => { let my = 0;
     const show = async p => { const me = ++my;
       const head = [h('h2', null, title), h('p', null, p || 'Общие папки')], up = p && opt('back', 'Назад', '', () => show(dirOf(p)));
       s.set(head, up, h('div', { className: 'spin' })); let l; try { l = await listDir(p); } catch (e) { l = []; toast(err(e)); } if (me !== my) return;
-      s.set(head, up, sorted(l.filter(f => f.dir), DEF).map(f => opt('folder', f.name, '', () => show(f.path))), p && opt('plus', 'Новая папка', '', async () => { const n = await doMkdir(p); if (n) show(n); }),
+      s.set(head, up, !p && last && opt('redo', base(last), 'Как в прошлый раз: ' + last, () => show(last)), sorted(l.filter(f => f.dir), DEF).map(f => opt('folder', f.name, '', () => show(f.path))), p && opt('plus', 'Новая папка', '', async () => { const n = await doMkdir(p); if (n) show(n); }),
         h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => s.close() } }, 'Отмена'), h('button', { className: 'btn go', disabled: !p, on: { click: () => s.close(p) } }, action))); };
     show(start || ''); }, v => r(v == null ? null : v)));
 }
@@ -292,9 +292,9 @@ function uploadSheet() { if (S.off) return toast('Нет связи с NAS');
       opt('folder', 'Папка целиком', 'Вместе с вложенными папками', go('folder')), opt('apps', 'Через другой файловый менеджер', 'Выбор среди установленных на телефоне', go('other'))); });
 }
 let target; // set when the files were picked on the Photos tab
-function incoming(items) { // the review screen: everything chosen can be sorted, filtered and unchecked before sending
+function incoming(items, shared) { // the review screen: everything chosen can be sorted, filtered and unchecked before sending
   if (!items.length) return toast('Среди выбранного нет файлов');
-  const old = S.up && S.up.items || []; const up = S.up = { items: old.concat(items), dest: S.up ? S.up.dest : target === undefined ? S.path : '', space: S.up ? S.up.space : target || '', sort: mem.get('upsort', { by: 'date', dir: -1 }), filter: '', off: S.up ? S.up.off : new Set(), policy: S.up ? S.up.policy : 'both', have: null };
+  const old = S.up && S.up.items || []; const up = S.up = { items: old.concat(items), dest: S.up ? S.up.dest : target === undefined && !shared ? S.path : '', space: S.up ? S.up.space : target || '', sort: mem.get('upsort', { by: 'date', dir: -1 }), filter: '', off: S.up ? S.up.off : new Set(), policy: S.up ? S.up.policy : 'both', have: null, shared: S.up ? S.up.shared : !!shared };
   closeAll(); if (up.space) mediaOnly(up); draw(); if (up.dest) conflicts(); else if (S.signed && !up.space) setDest(); target = undefined;
 }
 const isMedia = f => ['img', 'vid'].includes(kind(f));
@@ -303,7 +303,8 @@ function setDest() {
   if (!S.up.items.some(isMedia)) return pickDest();
   sheet(s => s.set(h('h2', null, 'Куда загрузить'), opt('folder', 'В папку на NAS', '', () => { s.close(); pickDest(); }), ...[['SYNO.Foto', 'В мои фото'], ['SYNO.FotoTeam', 'В общие фото']].map(([k, t]) => opt('photo', t, 'Synology Photos', () => { s.close(); S.up.space = k; mediaOnly(S.up); draw(); }))));
 }
-async function pickDest() { const d = await chooseDir('Куда загрузить', 'Загружать сюда', S.up.dest || S.path); if (d && S.up) { S.up.dest = d; S.up.space = ''; draw(); conflicts(); } }
+/* What came from another app has nothing to do with the folder that happens to be open here: the choice starts from the shared folders, the last one chosen that way is a tap away. */
+async function pickDest() { const k = 'shareto' + S.cur, sh = S.up.shared, d = await chooseDir('Куда загрузить', 'Загружать сюда', S.up.dest || (sh ? '' : S.path), sh && !S.up.dest ? mem.get(k, '') : ''); if (d && S.up) { if (sh) mem.set(k, d); S.up.dest = d; S.up.space = ''; draw(); conflicts(); } }
 async function conflicts() {
   const up = S.up, dest = up.dest; up.have = null; draw(); const m = new Map();
   try { for (const rel of new Set(up.items.map(f => f.rel))) { let l = []; try { l = await listDir(dest + (rel ? '/' + rel : '')); } catch (e) { if (e !== 'dsm:408') throw e; } m.set(rel, new Set(l.map(f => f.name.toLowerCase()))); } }
