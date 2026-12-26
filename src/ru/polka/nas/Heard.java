@@ -4,33 +4,47 @@ import android.content.Context;
 import android.media.*;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.*;
+import java.util.concurrent.*;
 import org.json.*;
 
-/** The sound of the camera that is being watched. Lives as long as the page asks about it: a few seconds after the page is gone or hidden it falls silent by itself. */
+/** The sound of the camera that is being watched. One thread listens to the NAS, another plays: a server hangs up on whoever reads slowly. When the stream breaks off, it is opened again. Lives as long as the page asks about it: a few seconds after the page is gone or hidden it falls silent by itself. */
 final class Heard implements AudioManager.OnAudioFocusChangeListener {
     private static Heard now; static final long IDLE = 7000;
-    private final int cam; private final AudioManager am; private volatile long asked = System.currentTimeMillis(); private volatile String st = "wait", why = ""; private volatile boolean over; private volatile Rtsp r;
-    private Heard(AudioManager am, final Syno s, int cam) { this.am = am; this.cam = cam; Thread t = new Thread("sound") { public void run() { String w = ""; try { go(s); w = "cam:drop"; } catch (Exception e) { w = Errors.of(e); } finally { why = over ? "" : w; st = "off"; close(); } } }; t.setDaemon(true); t.start();
-        new Thread("sound off") { public void run() { while (!over) { if (System.currentTimeMillis() - asked > IDLE) close(); try { Thread.sleep(500); } catch (InterruptedException e) { return; } } } }.start(); }
+    /** Some cameras keep up the sound only together with the picture; what has worked is remembered until the app is closed. */
+    private static volatile boolean both;
+    private final int cam; private final AudioManager am; private volatile long asked = System.currentTimeMillis(); private volatile String st = "wait", why = "", note = ""; private volatile boolean over; private volatile Rtsp r; private volatile int breaks, frames;
+    private static final class Bit { Rtsp.Kind k; byte[] b; } private final ArrayBlockingQueue<Bit> line = new ArrayBlockingQueue<Bit>(200);
+    private Heard(AudioManager am, final Syno s, int cam) { this.am = am; this.cam = cam;
+        Thread t = new Thread("sound") { public void run() { String w = ""; try { hear(s); } catch (Exception e) { w = Errors.of(e); } finally { why = over ? "" : w; st = "off"; close(); } } }; t.setDaemon(true); t.start();
+        Thread p = new Thread("sound out") { public void run() { try { play(); } catch (Exception e) { if (!over) { why = "cam:codec " + (r == null ? "" : r.kind.name); st = "off"; } } finally { close(); } } }; p.setDaemon(true); p.start(); }
     static synchronized void set(Context c, Syno s, int cam, boolean on) { if (now != null) now.close(); now = on ? new Heard((AudioManager) c.getSystemService(Context.AUDIO_SERVICE), s, cam) : null; }
-    static synchronized JSONObject state(int cam) throws JSONException { if (now == null || now.cam != cam) return new JSONObject().put("st", "off").put("why", ""); now.asked = System.currentTimeMillis(); return new JSONObject().put("st", now.st).put("why", now.why); }
+    static synchronized JSONObject state(int cam) throws JSONException { if (now == null || now.cam != cam) return new JSONObject().put("st", "off").put("why", "").put("note", ""); now.asked = System.currentTimeMillis(); return new JSONObject().put("st", now.st).put("why", now.why).put("note", now.note); }
     @SuppressWarnings("deprecation") private void close() { if (over) return; over = true; final Rtsp x = r; if (x != null) new Thread() { public void run() { x.close(); } }.start(); am.abandonAudioFocus(this); }
     @Override public void onAudioFocusChange(int f) { if (f == AudioManager.AUDIOFOCUS_LOSS || f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) close(); }
 
-    @SuppressWarnings("deprecation") private void go(Syno s) throws IOException, JSONException {
-        r = new Rtsp(Cams.loud(s, cam)); if (over) { r.close(); return; } final Rtsp.Kind k = r.kind; final boolean aac = k.name.equals("aac"); final AudioTrack[] t = { null }; final MediaCodec dec = aac ? MediaCodec.createDecoderByType("audio/mp4a-latm") : null;
-        try {
-            if (aac) { MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", k.rate, k.ch); if (k.setup != null) f.setByteBuffer("csd-0", ByteBuffer.wrap(k.setup)); dec.configure(f, null, null, 0); dec.start(); } else t[0] = track(k.rate, k.ch);
-            am.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT); final MediaCodec.BufferInfo i = new MediaCodec.BufferInfo();
-            r.play(new Rtsp.Sink() { long n; public boolean sound(Rtsp.Kind k, byte[] b, int off, int len) throws IOException {
-                if (over) return false; if (!aac) { byte[] p = Rtsp.pcm(k.name, b, off, len); t[0].write(p, 0, p.length); st = "on"; return !over; }
-                int q = dec.dequeueInputBuffer(20000); if (q >= 0) { ByteBuffer x = dec.getInputBuffer(q); x.clear(); int z = Math.min(len, x.remaining()); x.put(b, off, z); dec.queueInputBuffer(q, 0, z, n++ * 1024000000L / k.rate, 0); }
-                for (int o; (o = dec.dequeueOutputBuffer(i, 0)) != MediaCodec.INFO_TRY_AGAIN_LATER; ) { if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || o >= 0 && t[0] == null) { MediaFormat f = dec.getOutputFormat(); if (t[0] != null) t[0].release(); t[0] = track(f.getInteger("sample-rate"), f.getInteger("channel-count")); } if (o < 0) continue; byte[] p = new byte[i.size]; ByteBuffer y = dec.getOutputBuffer(o); y.position(i.offset); y.get(p); dec.releaseOutputBuffer(o, false); t[0].write(p, 0, p.length); st = "on"; }
-                return !over; } });
-        } catch (IllegalStateException e) { throw new IOException("CAM codec AAC"); } finally { if (t[0] != null) t[0].release(); if (dec != null) dec.release(); r.close(); }
+    private void hear(Syno s) throws IOException, JSONException {
+        int empty = 0, brief = 0; boolean wide = both;
+        while (!over) { long t = System.currentTimeMillis(); final int had = frames; IOException bad = null;
+            try { r = new Rtsp(Cams.loud(s, cam), wide); if (over) { r.close(); return; } final Rtsp x = r; x.play(new Rtsp.Sink() { public boolean sound(Rtsp.Kind k, byte[] b, int off, int len) { Bit i = new Bit(); i.k = k; i.b = Arrays.copyOfRange(b, off, off + len); while (!line.offer(i)) line.poll(); frames++; if (System.currentTimeMillis() - asked > IDLE) close(); return !over; } }); } // better a gap than to fall behind for ever
+            catch (IOException e) { bad = e; } finally { if (r != null) r.close(); }
+            if (over) return; String e = bad == null ? "" : String.valueOf(bad.getMessage()); boolean got = frames > had; if (!got && !(e.equals("CAM drop") || e.equals("CAM port") && frames > 0)) throw bad; // it says why it cannot
+            long lived = System.currentTimeMillis() - t; breaks++; note = (r == null ? "" : r.about()) + ", \u043e\u0431\u0440\u044b\u0432\u043e\u0432 " + breaks + ", \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u0447\u0435\u0440\u0435\u0437 " + lived / 1000 + " \u0441" + (wide ? ", \u0432\u043c\u0435\u0441\u0442\u0435 \u0441 \u043a\u0430\u0440\u0442\u0438\u043d\u043a\u043e\u0439" : "");
+            if (got) empty = 0; else if (++empty > 3) throw new IOException("CAM drop"); if (lived < 20000 && !wide && ++brief > 1) wide = both = true; if (empty > 0 || lived < 700) try { Thread.sleep(400L * Math.max(1, empty)); } catch (InterruptedException x) { return; } }
     }
-    @SuppressWarnings("deprecation") private static AudioTrack track(int rate, int ch) throws IOException {
+    @SuppressWarnings("deprecation") private void play() throws IOException {
+        AudioTrack t = null; MediaCodec dec = null; Rtsp.Kind now = null; long n = 0; final MediaCodec.BufferInfo i = new MediaCodec.BufferInfo();
+        try { while (!over) { Bit x; try { x = line.poll(500, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { return; } if (System.currentTimeMillis() - asked > IDLE) { close(); return; } if (x == null) continue; Rtsp.Kind k = x.k; boolean aac = k.name.equals("aac");
+            if (now == null) am.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+            if (now == null || !same(now, k)) { if (dec != null) dec.release(); dec = null; if (t != null) t.release(); t = null; now = k; n = 0; if (aac) { dec = MediaCodec.createDecoderByType("audio/mp4a-latm"); MediaFormat f = MediaFormat.createAudioFormat("audio/mp4a-latm", k.rate, k.ch); if (k.setup != null) f.setByteBuffer("csd-0", ByteBuffer.wrap(k.setup)); dec.configure(f, null, null, 0); dec.start(); } else t = track(k.rate, k.ch); }
+            if (!aac) { byte[] p = Rtsp.pcm(k.name, x.b, 0, x.b.length); t.write(p, 0, p.length); st = "on"; continue; }
+            int q = dec.dequeueInputBuffer(20000); if (q >= 0) { ByteBuffer y = dec.getInputBuffer(q); y.clear(); int z = Math.min(x.b.length, y.remaining()); y.put(x.b, 0, z); dec.queueInputBuffer(q, 0, z, n++ * 1024000000L / k.rate, 0); }
+            for (int o; (o = dec.dequeueOutputBuffer(i, 0)) != MediaCodec.INFO_TRY_AGAIN_LATER; ) { if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || o >= 0 && t == null) { MediaFormat f = dec.getOutputFormat(); if (t != null) t.release(); t = track(f.getInteger("sample-rate"), f.getInteger("channel-count")); } if (o < 0) continue; byte[] p = new byte[i.size]; ByteBuffer y = dec.getOutputBuffer(o); y.position(i.offset); y.get(p); dec.releaseOutputBuffer(o, false); t.write(p, 0, p.length); st = "on"; }
+        } } finally { if (t != null) t.release(); if (dec != null) dec.release(); }
+    }
+    private static boolean same(Rtsp.Kind a, Rtsp.Kind b) { return a == b || a.name.equals(b.name) && a.rate == b.rate && a.ch == b.ch && Arrays.equals(a.setup, b.setup); }
+    @SuppressWarnings("deprecation") static AudioTrack track(int rate, int ch) throws IOException {
         int c = ch > 1 ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO, z = AudioTrack.getMinBufferSize(rate, c, AudioFormat.ENCODING_PCM_16BIT); if (z <= 0) throw new IOException("CAM codec " + rate);
-        AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, rate, c, AudioFormat.ENCODING_PCM_16BIT, Math.max(z, rate * ch * 2 / 4), AudioTrack.MODE_STREAM); if (t.getState() != AudioTrack.STATE_INITIALIZED) { t.release(); throw new IOException("CAM codec " + rate); } t.play(); return t;
+        AudioTrack t = new AudioTrack(AudioManager.STREAM_MUSIC, rate, c, AudioFormat.ENCODING_PCM_16BIT, Math.max(z, rate * ch * 2 / 2), AudioTrack.MODE_STREAM); if (t.getState() != AudioTrack.STATE_INITIALIZED) { t.release(); throw new IOException("CAM codec " + rate); } t.play(); return t;
     }
 }

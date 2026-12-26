@@ -32,7 +32,8 @@ final class Free {
         // Without it Android hides where a picture was taken, and a stripped copy would pass for a whole one.
         if (c.checkSelfPermission("android.permission.ACCESS_MEDIA_LOCATION") != 0) throw new IOException("GEO");
         Syno.Progress go = new Syno.Progress() { public void at(long d) throws IOException { if (stop) throw new Syno.Halt(); Transfers.ping(false); } };
-        nas = s; Twin t = new Twin(s); t.index("/home/Photos", go); stage = "check";
+        nas = s; Twin t = new Twin(s); boolean team = Backup.prefs(c).getBoolean("team", false); try { t.index("/home/Photos", go); } catch (Syno.ApiError e) { if (!team) throw e; } if (team) t.index("/photo", go); // where the shared space keeps its pictures
+         stage = "check";
         Cursor q = c.getContentResolver().query(Uri.parse("content://media/external/file"), new String[] { "_id", "_display_name", "_size", "date_modified", "media_type" },
             "media_type IN (1,3) AND date_added<?" + (camera ? " AND relative_path LIKE 'DCIM/%'" : ""), new String[] { String.valueOf(System.currentTimeMillis() / 1000 - days * 86400L) }, "date_added ASC");
         try {

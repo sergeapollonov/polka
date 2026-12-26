@@ -11,24 +11,37 @@ final class Rtsp implements Closeable {
     /** What the camera sends: pcmu, pcma, l16 or aac (with its setup); rate and channels. */
     static final class Kind { String name = ""; int type = -1, rate = 8000, ch = 1, size = 13, index = 3; byte[] setup; }
     interface Sink { boolean sound(Kind k, byte[] b, int off, int len) throws IOException; }
-    private final Socket s = new Socket(); private final InputStream in; private final OutputStream out; private final String url, user, pass; private String realm, nonce, session; private boolean basic, qop; private int no; private String base, control; final Kind kind = new Kind();
+    private final Socket s = new Socket(); private final InputStream in; private final OutputStream out; private final String url, user, pass; private String realm, nonce, session; private boolean basic, qop; private int no; private String base, control, film; private final boolean both; private boolean param; private int hear = 0, limit = 60, last, src; private String server = "", end = ""; final Kind kind = new Kind();
     private Map<String, String> head = new HashMap<String, String>(); private String body = "";
 
     /** url: rtsp://user:key@host:port/path, as Cams.rtsp makes it. */
-    Rtsp(String u) throws IOException {
+    Rtsp(String u) throws IOException { this(u, false); }
+    /** both: takes the picture too and throws it away, for servers that do not give the sound alone. */
+    Rtsp(String u, boolean both) throws IOException { this.both = both;
         Matcher m = Pattern.compile("rtsp://(?:([^:@/]+):([^@/]+)@)?([^:/]+):(\\d+)(/.*)").matcher(u); if (!m.matches()) throw new IOException("CAM mute"); user = m.group(1); pass = m.group(2); url = "rtsp://" + m.group(3) + ":" + m.group(4) + m.group(5); boolean ok = false;
         try { try { s.connect(new InetSocketAddress(m.group(3), Integer.parseInt(m.group(4))), 5000); } catch (IOException e) { throw new IOException("CAM port"); }
             s.setSoTimeout(10000); s.setTcpNoDelay(true); in = new BufferedInputStream(s.getInputStream(), 32768); out = s.getOutputStream(); open(); ok = true; } finally { if (!ok) close(); }
     }
     private void open() throws IOException {
-        int r = ask("DESCRIBE", url, "Accept: application/sdp\r\n"); if (r == 401) throw new IOException("CAM key"); if (r == 404) throw new IOException("CAM mute"); if (r != 200) throw new IOException("CAM rtsp" + r);
+        int r = ask("OPTIONS", url, ""); param = String.valueOf(head.get("public")).toUpperCase(Locale.ROOT).contains("GET_PARAMETER"); if (head.containsKey("server")) server = head.get("server").replaceAll("[^A-Za-z0-9 ./_-]", ""); r = ask("DESCRIBE", url, "Accept: application/sdp\r\n"); if (r == 401) throw new IOException("CAM key"); if (r == 404) throw new IOException("CAM mute"); if (r != 200) throw new IOException("CAM rtsp" + r);
         base = head.containsKey("content-base") ? head.get("content-base") : url; read(body, kind); if (kind.type < 0) throw new IOException("CAM silent"); if (!kind.name.matches("pcmu|pcma|l16|aac")) throw new IOException("CAM codec " + kind.name.replaceAll("[^A-Za-z0-9.-]", ""));
-        String to = control.matches("(?i)rtsps?://.*") ? control : control.equals("*") || control.length() == 0 ? base : base + (base.endsWith("/") ? "" : "/") + control;
-        r = ask("SETUP", to, "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n"); if (r != 200) throw new IOException("CAM rtsp" + r); session = String.valueOf(head.get("session")).split(";")[0].trim();
+        if (both && film != null) setup(film, 2); r = setup(control, 0); if (r != 200) throw new IOException("CAM rtsp" + r); Matcher t = Pattern.compile("(?i).*interleaved=(\\d{1,3}).*").matcher(String.valueOf(head.get("transport"))); if (t.matches()) hear = Integer.parseInt(t.group(1));
         r = ask("PLAY", base, "Range: npt=0.000-\r\n"); if (r != 200) throw new IOException("CAM rtsp" + r);
     }
+    private int setup(String c, int no) throws IOException {
+        String to = c.matches("(?i)rtsps?://.*") ? c : c.equals("*") || c.length() == 0 ? base : base + (base.endsWith("/") ? "" : "/") + c; int r = ask("SETUP", to, "Transport: RTP/AVP/TCP;unicast;interleaved=" + no + "-" + (no + 1) + "\r\n");
+        if (r == 200 && head.containsKey("session")) { String[] p = head.get("session").split(";"); session = p[0].trim(); for (String x : p) if (x.trim().matches("(?i)timeout=\\d{1,5}")) limit = Integer.parseInt(x.trim().substring(8)); } return r;
+    }
+    /** For the report: what was heard and from what. */
+    String about() { return kind.name + " " + kind.rate + ", " + server + ", " + limit + " \u0441" + (end.length() > 0 ? ", " + end : ""); }
+    /** "I have received up to here": without it many servers hang up after a few seconds. */
+    private void heard() throws IOException {
+        byte[] b = new byte[4 + 32 + 16]; b[0] = '$'; b[1] = (byte) (hear + 1); b[3] = 48; b[4] = (byte) 0x81; b[5] = (byte) 201; b[7] = 7; put(b, 8, 0x506F6C6B); put(b, 12, src); put(b, 20, last); // a report about one source...
+        b[36] = (byte) 0x81; b[37] = (byte) 202; b[39] = 3; put(b, 40, 0x506F6C6B); b[44] = 1; b[45] = 5; byte[] n = "polka".getBytes("US-ASCII"); System.arraycopy(n, 0, b, 46, 5); out.write(b); out.flush(); // ...and a name, as the rules want
+    }
+    private static void put(byte[] b, int i, int v) { b[i] = (byte) (v >> 24); b[i + 1] = (byte) (v >> 16); b[i + 2] = (byte) (v >> 8); b[i + 3] = (byte) v; }
     /** The part of the description that is about sound. */
-    private void read(String sdp, Kind k) { control = parse(sdp, k); }
+    private void read(String sdp, Kind k) { control = parse(sdp, k); Matcher m = Pattern.compile("(?s)m=video.*?a=control:([^\\s]+)").matcher(sdp); film = m.find() ? m.group(1) : null; }
     static String parse(String sdp, Kind k) {
         String control = ""; boolean on = false; for (String l : sdp.split("\r?\n")) { l = l.trim(); if (l.startsWith("m=")) { if (on) break; on = l.startsWith("m=audio"); if (on) { String[] p = l.split("\\s+"); try { k.type = Integer.parseInt(p[3]); } catch (RuntimeException e) { k.type = -1; return ""; } k.name = k.type == 0 ? "pcmu" : k.type == 8 ? "pcma" : k.type == 14 ? "mp2" : ""; } continue; } if (!on) continue;
             if (l.startsWith("a=control:")) control = l.substring(10).trim();
@@ -59,10 +72,10 @@ final class Rtsp implements Closeable {
     }
     /** Runs until the sink has had enough or the stream ends. */
     void play(Sink to) throws IOException {
-        long beat = System.currentTimeMillis();
-        for (;;) { int c; try { c = in.read(); } catch (SocketTimeoutException e) { throw new IOException("CAM drop"); } if (c < 0) throw new IOException("CAM drop");
-            if (c != '$') { if (c != '\r' && c != '\n') answer(c); continue; } int ch = in.read(); byte[] b = new byte[two()]; full(b); if (ch == 0 && !rtp(kind, b, to)) return;
-            if (System.currentTimeMillis() - beat > 25000) { beat = System.currentTimeMillis(); send("OPTIONS", base, ""); } } // or the NAS would think that nobody listens any more
+        long beat = System.currentTimeMillis(), said = 0; heard();
+        for (;;) { int c; try { c = in.read(); } catch (SocketTimeoutException e) { end = "\u043c\u043e\u043b\u0447\u0438\u0442 10 \u0441"; throw new IOException("CAM drop"); } catch (SocketException e) { end = "\u0440\u0430\u0437\u043e\u0440\u0432\u0430\u043d\u043e"; throw new IOException("CAM drop"); } if (c < 0) { end = "\u0437\u0430\u043a\u0440\u044b\u043b NAS"; throw new IOException("CAM drop"); }
+            if (c != '$') { if (c != '\r' && c != '\n') answer(c); continue; } int ch = in.read(); byte[] b = new byte[two()]; full(b); if (ch == hear && b.length >= 12) { int q = (b[2] & 255) << 8 | b[3] & 255; if (q < (last & 0xFFFF) && (last & 0xFFFF) - q > 30000) last += 0x10000; last = last & 0xFFFF0000 | q; src = (b[8] & 255) << 24 | (b[9] & 255) << 16 | (b[10] & 255) << 8 | b[11] & 255; } if (ch == hear && !rtp(kind, b, to)) return; long t = System.currentTimeMillis(); if (t - said > 2000) { said = t; heard(); }
+            if (t - beat > Math.max(2000, Math.min(20000, limit * 1000L / 3))) { beat = t; send(param ? "GET_PARAMETER" : "OPTIONS", base, ""); } } // or the NAS would think that nobody listens any more
     }
     static boolean rtp(Kind k, byte[] b, Sink to) throws IOException {
         if (b.length < 12 || (b[0] >> 6 & 3) != 2 || (b[1] & 127) != k.type) return true; int at = 12 + (b[0] & 15) * 4, end = b.length; if ((b[0] & 32) != 0) end -= b[end - 1] & 255; if ((b[0] & 16) != 0) { if (at + 4 > end) return true; at += 4 + ((b[at + 2] & 255) << 8 | b[at + 3] & 255) * 4; } if (at >= end) return true;

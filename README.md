@@ -65,7 +65,7 @@
 
 ## Установка
 
-Скачайте APK из [Releases](../../releases/latest) и откройте на телефоне. Нужен свежий Android System WebView, примерно 111 или новее.
+Скачайте APK из [Releases](../../releases/latest) и откройте на телефоне. Нужен свежий Android System WebView, примерно 111 или новее. О новых версиях Polka сообщит сама, если вы это разрешите: «Настройки», строка с номером версии внизу.
 
 <details>
 <summary>Проверить подпись</summary>
@@ -76,7 +76,7 @@
 EB:10:03:19:7C:2D:7A:FD:65:4C:EF:E5:78:D1:3C:52:52:67:BA:EF:28:09:A0:A6:21:C3:F3:A8:D5:B3:D6:D4
 ```
 
-Проверить: `apksigner verify --print-certs Polka-8.9.2.apk`
+Проверить: `apksigner verify --print-certs Polka-8.12.apk`
 
 </details>
 

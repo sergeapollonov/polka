@@ -57,3 +57,16 @@ x=r(f"rm -rf /tmp/tq; mkdir /tmp/tq; javac -nowarn -encoding UTF-8 -cp {j} -d /t
 x=r("javac -encoding UTF-8 -d /tmp/ta src/ru/polka/nas/Marks.java test/ru/polka/nas/MarksTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/ta ru.polka.nas.MarksTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
 S="src/ru/polka/nas/"; x=r(f"rm -rf /tmp/te; javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/te $(find test/fake -name '*.java') "+" ".join(S+k+".java" for k in "Edits Syno Quick Twin Mirror NasSide Pair Throttle".split())+f" test/ru/polka/nas/EditsTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/te:{j} ru.polka.nas.EditsTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l and "Note" not in l))
 x=r(f"rm -rf /tmp/tf; mkdir /tmp/tf; javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/tf "+" ".join(S+k+".java" for k in "Face Health Copies".split())+f" test/ru/polka/nas/FaceTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/tf:{j} ru.polka.nas.FaceTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l and "Note" not in l))
+import sqlite3
+x=r("javac -encoding UTF-8 -d /tmp/ta src/ru/polka/nas/Marks.java src/ru/polka/nas/Dirs.java test/ru/polka/nas/DirsTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/ta ru.polka.nas.DirsTest"); db=sqlite3.connect(":memory:"); db.execute("create table f(_id integer,media_type integer,date_added integer,relative_path text)")
+for i,d in enumerate(["DCIM/Camera/","dcim/100/","Movies/It's/","Pictures/A/","Pictures/A/","Download/","Movies/It's/","DCIM/Camera/","Pictures/"],1): db.execute("insert into f values(?,1,5,?)",(i,d))
+for l in x.stdout.splitlines():
+    _,n,q,w=l.split("\t") if l.count("\t")==3 else l.split("\t")+[""]; g=",".join(str(a) for a, in db.execute(q)); print("PASS" if g==w else "FAIL","folders:",n,"" if g==w else (g,w,q))
+print("\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+x=r(f"rm -rf /tmp/tn; mkdir /tmp/tn; javac -nowarn -encoding UTF-8 -cp {j}:lib/jsch.jar -d /tmp/tn "+" ".join(S+k+".java" for k in "News Arc Syno Quick Throttle Errors Ssh Curve".split())+" test/ru/polka/nas/NewsTest.java"+f" 2>/tmp/tn.err; JAVA_TOOL_OPTIONS= java -cp /tmp/tn:{j} ru.polka.nas.NewsTest"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+# the backup itself
+import os,time
+if os.path.exists("/tmp/phone.db"): os.remove("/tmp/phone.db")
+db=sqlite3.connect("/tmp/phone.db"); db.execute("create table f(_id integer,_display_name text,_size integer,date_modified integer,media_type integer,date_added integer,relative_path text)"); old=int(time.time())-5000
+for i in range(1,13): db.execute("insert into f values(?,?,100,?,1,?,?)",(i,f"n{i}",old+i,old+i,"DCIM/Camera/" if i<7 else "Pictures/A/" if i<10 else "Pictures/B/"))
+db.commit(); x=r(f"rm -rf /tmp/tb; mkdir /tmp/tb; javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/tb $(find test/fakephone -name '*.java') "+" ".join(S+k+".java" for k in "Backup Dirs Marks".split())+f" test/ru/polka/nas/BackupTest.java 2>/tmp/tb.err; JAVA_TOOL_OPTIONS= timeout 60 java -cp /tmp/tb:{j} ru.polka.nas.BackupTest /tmp/phone.db"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))

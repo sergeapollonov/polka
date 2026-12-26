@@ -317,3 +317,6 @@ label.f small{display:block;margin-top:5px;font-size:13.5px}label.f select{displ
 .cfull{position:fixed;inset:0;z-index:30;background:#000;display:grid;place-items:center;overflow:hidden}.cfull canvas{width:100%;height:100%;object-fit:contain}.cfull.side canvas{position:absolute;left:50%;top:50%;width:100vh;height:100vw;max-width:none;transform:translate(-50%,-50%) rotate(90deg)}
 .wide .cams{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}.wide .cams.odd>:first-child{grid-column:auto}
 .dgb{height:8px;margin:14px 0 18px}.dgb i{transition:width .25s}
+.dim_{margin:2px 0 8px;font-size:13px;color:var(--soft)}
+.dirp>span.dimg{flex:none;width:46px;height:46px;border-radius:12px;overflow:hidden;background:var(--sunk);display:grid;place-items:center}.dimg img{width:100%;height:100%;object-fit:cover}.dimg svg{width:22px;height:22px}.dirp small{overflow-wrap:anywhere}
+.newv{display:block;min-height:44px;margin:2px 0 -8px;padding:0;border:0;background:none;color:var(--link,var(--accent,var(--g1)));font:inherit;font-weight:650;text-align:left}

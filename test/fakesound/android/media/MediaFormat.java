@@ -1,0 +1,1 @@
+package android.media; public class MediaFormat { public static MediaFormat createAudioFormat(String m, int r, int c) { return new MediaFormat(); } public void setByteBuffer(String n, java.nio.ByteBuffer b) { } public int getInteger(String n) { return 0; } }

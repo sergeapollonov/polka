@@ -28,7 +28,7 @@ final class Ssh {
     }
     /** Signs in; the server key is checked before the password is sent. */
     private static Session link(String host, int port, String user, final String pass, final String known, String keys) throws IOException {
-        final String[] seen = { null, "" }; JSch j = new JSch(); Session s = null;
+        final String[] seen = { null, "" }; JSch j = new JSch(); Session s = null; final boolean[] late = { false }; Thread dog = null;
         j.setHostKeyRepository(new HostKeyRepository() {
             public int check(String h, byte[] key) { seen[0] = fingerprint(key); seen[1] = kind(key); return seen[0].equals(known) ? OK : known == null ? NOT_INCLUDED : CHANGED; }
             public void add(HostKey k, UserInfo u) { }
@@ -45,10 +45,13 @@ final class Ssh {
             p.put("kex", "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"); p.put("CheckKexes", ""); p.put("CheckSignatures", ""); p.put("CheckCiphers", "");
             String c = "aes256-ctr,aes192-ctr,aes128-ctr,aes256-gcm@openssh.com,aes128-gcm@openssh.com", m = "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512";
             p.put("cipher.s2c", c); p.put("cipher.c2s", c); p.put("mac.s2c", m); p.put("mac.c2s", m);
-            s.setConfig(p); s.setPassword(pass); s.setUserInfo(new Answer(pass)); s.setServerAliveInterval(30000); s.connect(10000); return s;
-        } catch (JSchException e) { if (s != null) s.disconnect(); throw why(e, known, seen); }
-        catch (RuntimeException e) { if (s != null) s.disconnect(); throw odd(e, null); } catch (LinkageError e) { if (s != null) s.disconnect(); throw odd(e, null); }
+            s.setConfig(p); s.setPassword(pass); s.setUserInfo(new Answer(pass)); s.setServerAliveInterval(30000); dog = guard(s, late); s.connect(10000); if (late[0]) throw new SocketTimeoutException(); return s;
+        } catch (JSchException e) { if (s != null) s.disconnect(); if (late[0]) throw new SocketTimeoutException(); throw why(e, known, seen); }
+        catch (RuntimeException e) { if (s != null) s.disconnect(); throw odd(e, null); } catch (LinkageError e) { if (s != null) s.disconnect(); throw odd(e, null); } finally { if (dog != null) dog.interrupt(); }
     }
+    static long LONGEST = 20000;
+    /** The time limit of the library is for each read, so a server that keeps talking without ever coming to the point would hold it for ever. */
+    private static Thread guard(final Session s, final boolean[] late) { Thread t = new Thread("ssh dog") { public void run() { try { Thread.sleep(LONGEST); } catch (InterruptedException e) { return; } late[0] = true; s.disconnect(); } }; t.setDaemon(true); t.start(); return t; }
     private static String kind(byte[] key) { String t = new String(key, 4, Math.min(32, key.length - 4)); return t.startsWith("ecdsa") ? "ecdsa" : t.startsWith("ssh-ed25519") ? "ed25519" : "rsa"; }
     /** A fault of our own: names the exception and the place, or the next one would have to be guessed again. */
     private static IOException odd(Throwable e, String m) { StackTraceElement[] t = e.getStackTrace(); return new IOException("SSHBAD " + ((m == null ? "" : m + " ") + e.getClass().getSimpleName() + (e.getMessage() == null || e.getMessage().equals(m) ? "" : ": " + e.getMessage()) + (t.length > 0 ? " @ " + t[0].getClassName().replaceAll(".*\\.", "") + "." + t[0].getMethodName() + (t.length > 1 ? " < " + t[1].getClassName().replaceAll(".*\\.", "") + "." + t[1].getMethodName() : "") : "")).replaceAll("\\s+", " ")); }
@@ -66,10 +69,10 @@ final class Ssh {
     }
     /** The first of the addresses with an open port: at home that is not always the one the web API uses. */
     static String reach(List<String> hosts, final int port) throws IOException {
-        final IOException[] bad = new IOException[hosts.size()]; Thread[] all = new Thread[hosts.size()]; // all are tried at once, the order says only which one is preferred
+        final IOException[] bad = new IOException[hosts.size()]; Thread[] all = new Thread[hosts.size()]; long end = System.currentTimeMillis() + 7000; // all are tried at once, the order says only which one is preferred
         for (int i = 0; i < all.length; i++) { final int n = i; final String h = hosts.get(i); all[i] = new Thread("reach") { public void run() { Socket s = new Socket(); try { s.connect(new InetSocketAddress(h, port), 5000); } catch (IOException e) { bad[n] = e; } catch (RuntimeException e) { bad[n] = new IOException(e); } finally { try { s.close(); } catch (IOException e) { } } } }; all[i].setDaemon(true); all[i].start(); }
-        for (int i = 0; i < all.length; i++) { try { all[i].join(); } catch (InterruptedException e) { throw new InterruptedIOException(); } if (bad[i] == null) return hosts.get(i); }
-        throw bad[0];
+        for (int i = 0; i < all.length; i++) { try { all[i].join(Math.max(1, end - System.currentTimeMillis())); } catch (InterruptedException e) { throw new InterruptedIOException(); } if (!all[i].isAlive() && bad[i] == null) return hosts.get(i); } // looking up a name has no limit of its own
+        throw bad[0] == null ? new SocketTimeoutException() : bad[0];
     }
     /** Goes as far as the key of the server, without a name or a password: enough to tell whether the terminal can work. */
     static String probe(String host, int port) throws IOException {

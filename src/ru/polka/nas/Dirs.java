@@ -1,0 +1,30 @@
+package ru.polka.nas;
+
+import java.util.*;
+
+/** Which folders of the phone the photo backup takes. A folder that was added later may be gone through from its first picture; how far that has come is kept as "till:done:path". Pure Java. */
+final class Dirs {
+    static final String CAMERA = "camera", ALL = "all", SOME = "dirs";
+    static String quote(String s) { return "'" + s.replace("'", "''").replace("\0", "") + "'"; }
+    /** A condition for the media list of Android, starting with " AND", or nothing. */
+    static String sql(String src, Collection<String> dirs) {
+        if (src.equals(ALL)) return ""; if (!src.equals(SOME)) return " AND relative_path LIKE 'DCIM/%'"; if (dirs.isEmpty()) return " AND 0";
+        StringBuilder b = new StringBuilder(); for (String d : new TreeSet<String>(dirs)) b.append(b.length() > 0 ? "," : "").append(quote(d)); return " AND relative_path IN (" + b + ")";
+    }
+    static boolean covers(String src, Collection<String> dirs, String path) { return src.equals(ALL) || (src.equals(SOME) ? dirs.contains(path) : path.regionMatches(true, 0, "DCIM/", 0, 5)); }
+    private static long[] nums(String e) { int a = e.indexOf(':'), b = e.indexOf(':', a + 1); return new long[] { Long.parseLong(e.substring(0, a)), Long.parseLong(e.substring(a + 1, b)) }; }
+    private static String path(String e) { return e.substring(e.indexOf(':', e.indexOf(':') + 1) + 1); }
+    /** The pictures that were there before their folder was chosen. */
+    static String old(Collection<String> fill, String src, Collection<String> dirs) { StringBuilder b = new StringBuilder(); for (String e : new TreeSet<String>(fill)) if (covers(src, dirs, path(e))) { long[] n = nums(e); b.append(" OR (relative_path=").append(quote(path(e))).append(" AND _id>").append(n[1]).append(" AND _id<=").append(n[0]).append(")"); } return b.toString(); }
+    static Set<String> add(Collection<String> fill, Collection<String> more, long till) { Set<String> r = new TreeSet<String>(); Set<String> m = new HashSet<String>(more); for (String e : fill) if (!m.contains(path(e))) r.add(e); for (String p : m) r.add(till + ":0:" + p); return r; }
+    /** Folders of which only what came after a moment is wanted, kept as "seconds:path": the first big upload may still be far behind that moment. By time and not by number, as Android may number everything anew. */
+    static String late(Collection<String> late) { StringBuilder b = new StringBuilder(); for (String e : new TreeSet<String>(late)) { int k = e.indexOf(':'); b.append(" AND (relative_path IS NULL OR relative_path<>").append(quote(e.substring(k + 1))).append(" OR date_added>=").append(Long.parseLong(e.substring(0, k))).append(")"); } return b.toString(); }
+    static Set<String> late(Collection<String> late, Collection<String> more, long now) { Set<String> r = less(late, more); for (String p : more) r.add(now + ":" + p); return r; }
+    /** Without these folders. */
+    static Set<String> less(Collection<String> late, Collection<String> gone) { Set<String> r = new TreeSet<String>(); for (String e : late) if (!gone.contains(e.substring(e.indexOf(':') + 1))) r.add(e); return r; }
+    static Set<String> drop(Collection<String> fill, Collection<String> gone) { Set<String> r = new TreeSet<String>(); for (String e : fill) if (!gone.contains(path(e))) r.add(e); return r; }
+    /** This one is dealt with. Pictures come in the order of their numbers. */
+    static Set<String> done(Collection<String> fill, String path, long id) { Set<String> r = new TreeSet<String>(); for (String e : fill) { long[] n = nums(e); if (path(e).equals(path) && id > n[1] && id <= n[0]) r.add(n[0] + ":" + id + ":" + path); else r.add(e); } return r; }
+    /** Android has numbered everything anew: these folders start again, the NAS knows what it already has. */
+    static Set<String> anew(Collection<String> fill, long till) { Set<String> r = new TreeSet<String>(); for (String e : fill) r.add(till + ":0:" + path(e)); return r; }
+}

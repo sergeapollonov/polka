@@ -15,9 +15,9 @@ O=R.build_opener(R.ProxyHandler({}))
 def http(q): return O.open(f"http://127.0.0.1:{PORT}/webapi/entry.cgi",U.urlencode(q).encode()).read()
 PH=[{"id":1,"name":"IMG_2041.jpg","rel":"","size":4200000,"mtime":0,"mime":"image/jpeg"},{"id":2,"name":"Акт осмотра окон.pdf","rel":"","size":1240000,"mtime":0},{"id":3,"name":"Смета на ремонт.xlsx","rel":"","size":190000,"mtime":0},{"id":4,"name":"Гарантия Seagate.pdf","rel":"","size":320000,"mtime":0},{"id":5,"name":"Замеры.docx","rel":"","size":45000,"mtime":0},{"id":6,"name":"Замеры.docx","rel":"","size":46000,"mtime":0},{"id":7,"name":"Двор.mp4","rel":"","size":214000000,"mtime":0},{"id":8,"name":"чек.jpg","rel":"","size":-1,"mtime":0}]
 for i,f in enumerate(PH): f["mtime"]=int((time.time()-86400*[.1,.3,1,3,9,9.1,33,60][i])*1000)
-WT=dict(on=False,gone=False,last=0,allowed=True); SSHK=[False]; OF=dict(list=[],running=False,name='',got=0); AP=dict(lock=False,docs=False)
+WT=dict(on=False,gone=False,last=0,allowed=True); SSHK=[False]; OF=dict(list=[],running=False,name='',got=0); AP=dict(lock=False,docs=False); NW=dict(mine='8.12',asked=True,on=False,at=0,last=None)
 FR=dict(running=False,stage='',done=0,total=0,n=0,bytes=0,missing=0,name='',error='',can=True); CO=dict(on=False,nas='',dir='/home/Polka/Контакты',last=0,count=0,error='',allowed=True)
-BK=dict(always=False,exempt=False,on=False,nas="",wifi=True,charge=False,camera=True,last=0,sent=0,had=0,failed=0,error="",allowed=True,running=False,done=0,total=0,name="")
+BK=dict(team=False,always=False,exempt=False,on=False,nas="",wifi=True,charge=False,src="camera",dirs=[],last=0,sent=0,had=0,failed=0,error="",allowed=True,running=False,done=0,total=0,name="")
 NAS=[]; CUR=[""]; OFF=[False]; PINGS=[]; HM=["refused"]
 def state(): return {"list":[dict(n) for n in NAS],"current":CUR[0]}
 def push(pg):
@@ -26,7 +26,7 @@ def handle(page,m,a):
     st["calls"].append((m,a))
     if m=="limit": return {"kb":0,"away":True}
     if m=="ping": PINGS.append(time.time()); return not OFF[0]
-    if m=="boot": return dict(state(),limit={"kb":0,"away":True},vlc=st.get("vlc",False),dark=False,transfers={"list":[],"active":0,"total":0},incoming=[],tab="",insets=[36,20],backup=BK,watch=WT,offline=OF,app=AP,free=FR,contacts=CO,hinge=False)
+    if m=="boot": return dict(state(),limit={"kb":0,"away":True},vlc=st.get("vlc",False),dark=False,transfers={"list":[],"active":0,"total":0},incoming=[],tab="",insets=[36,20],backup=BK,watch=WT,offline=OF,app=AP,news=NW,free=FR,contacts=CO,hinge=False)
     if m=="login":
         if not a["pin"] and a["url"].startswith("https"): raise Exception("cert:"+":".join(["9F","3A","C1","07"]*8))
         d=json.loads(http(dict(api="SYNO.API.Auth",method="login",account=a["user"],passwd=a["pass"],otp_code=a["otp"])))
@@ -43,6 +43,12 @@ def handle(page,m,a):
         for n in NAS:
             if n["id"]==a["id"]: n["signed"]=False
         return state()
+    if m=="news": NW.update(asked=True,on=a["on"],push=bool(a.get("push"))); return NW
+    if m=="newsLook":
+        st["looks"]=st.get("looks",0)+1
+        if st.get("nonews"): raise Exception("github")
+        NW.update(at=1798300000000,last=st.get("newest")); return NW
+    if m=="newsSeen": st["seen"]=a["ver"]; return None
     if m in("lock","docs"): AP[m]=a["on"]; return AP
     if m=="docsOpen": return None
     if m=="docsTest": return 1
@@ -96,7 +102,8 @@ def handle(page,m,a):
     if m=="scan": return ["https://192.168.1.10:5001","http://192.168.1.31:5000"]
     if m=="backupGet": return BK
     if m=="battery": BK["exempt"]=True; return None
-    if m=="backup": BK.update({k:a[k] for k in("on","wifi","charge","camera","always")},nas=CUR[0]); return BK
+    if m=="backup": BK.update({k:a[k] for k in("on","wifi","charge","src","dirs","always","team")},nas=CUR[0]); st["fill"]=a.get("fill"); st["late"]=a.get("late"); return BK
+    if m=="backupDirs": return [dict(path="DCIM/Camera/",n=2410,bytes=18e9,id=1,video=False),dict(path="Pictures/Screenshots/",n=312,bytes=4e8,id=2,video=False),dict(path="Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/",n=1204,bytes=6e8,id=3,video=False),dict(path="Movies/Полёт '26/",n=9,bytes=3e9,id=4,video=True)]
     if m=="set":
         if st.get("noset"): raise Exception("timeout")
         st["set"]=a; j=a["api"] in M.JSONF

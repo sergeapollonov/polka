@@ -39,7 +39,7 @@ def handle(s,q,n,m):
             return s.out(pic(cam,C["shots"],320 if q.get("profileType")=="2" else 640),"image/jpeg")
         if m=="GetLiveViewPath":
             C["key"]+=1; k="k%030d"%C["key"]; C["keys"].append(k); i=int(q["idList"]); U="http://%s/webapi/entry.cgi?api=SYNO.SurveillanceStation.VideoStreaming&version=1&method=Stream&format=mjpeg&cameraId=%d&StmKey=\"%s\""%(C["host"],i,k)
-            return s.ok([dict(id=i,mjpegHttpPath=U if C["stream"] else "",rtspPath="rtsp://syno:%s@10.13.13.9:554/Sms=%d.unicast"%(k,i))])
+            return s.ok([dict(id=i,mjpegHttpPath=U if C["stream"] else "",rtspPath="rtsp://syno:key1@10.13.13.9:554/Sms=%d.unicast"%(i,))])
     if n=="VideoStreaming" and m=="Stream":
         assert q["StmKey"].strip('"') in C["keys"],q; h=s.h; h.send_response(200); h.send_header("Content-Type","multipart/x-mixed-replace;boundary=myboundary"); h.send_header("Connection","close"); h.end_headers(); C["open"]+=1; h.close_connection=True
         try:
@@ -48,6 +48,7 @@ def handle(s,q,n,m):
         finally: C["open"]-=1
         return
     if n=="PTZ":
+        if C.get("deaf"): s.h.close_connection=True; s.h.connection.shutdown(2); return
         if m=="ListPreset": return s.ok({"total":2,"offset":0,"presets":[dict(id=4,name="Калитка"),dict(id=7,name="Стоянка")]})
         return s.ok()
     if n=="Recording":
@@ -72,15 +73,16 @@ def handle(s,q,n,m):
 
 # ---- RTSP: a camera with video and sound, everything in one connection
 import socket,threading,hashlib,struct,re as _re
-R=dict(codec="PCMU",auth="digest",audio=True,n=60,drop=False,log=[],raw=b"",aus=[])
+R=dict(live=False,strict=False,cut=0,chan=0,rr=0,codec="PCMU",auth="digest",audio=True,n=60,drop=False,log=[],raw=b"",aus=[])
 def rtsp(port):
     v=socket.socket(); v.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); v.bind(("127.0.0.1",port)); v.listen(5)
     def one(k):
         f=k.makefile("rb"); md=lambda x:hashlib.md5(x.encode()).hexdigest()
         try:
             while True:
-                l=f.readline().decode()
+                l=f.readline().decode("latin1")
                 if not l: return
+                while l.startswith("$"): raise OSError
                 w,u,_=l.split(); h={}
                 while True:
                     x=f.readline().decode().strip()
@@ -94,9 +96,35 @@ def rtsp(port):
                     d={"PCMU":"m=audio 0 RTP/AVP 0\r\na=control:trackID=2\r\n","PCMA":"m=audio 0 RTP/AVP 97\r\na=rtpmap:97 PCMA/16000\r\na=control:trackID=2\r\n","AAC":"m=audio 0 RTP/AVP 98\r\na=rtpmap:98 MPEG4-GENERIC/16000/1\r\na=fmtp:98 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=1408\r\na=control:trackID=2\r\n","G726":"m=audio 0 RTP/AVP 99\r\na=rtpmap:99 G726-32/8000\r\na=control:trackID=2\r\n"}[R["codec"]]
                     b="v=0\r\no=- 0 0 IN IP4 10.13.13.9\r\ns=x\r\na=control:*\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=control:trackID=1\r\n"+(d if R["audio"] else "")
                     k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Content-Base: rtsp://127.0.0.1:%d/Sms=1.unicast/\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s"%(port,len(b),b)).encode())
-                elif w=="SETUP": k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nSession: 77;timeout=60\r\n\r\n").encode())
+                elif w=="OPTIONS": k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Public: OPTIONS, DESCRIBE, SETUP, PLAY, GET_PARAMETER\r\nServer: Mock/1.0\r\n\r\n").encode())
+                elif w=="SETUP": ch=R["chan"] if u.endswith("2") else 2; k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Transport: RTP/AVP/TCP;unicast;interleaved=%d-%d"%(ch,ch+1)+"\r\nSession: 77;timeout=6\r\n\r\n").encode())
                 elif w=="PLAY":
                     assert h["session"]=="77"; P={"PCMU":0,"PCMA":97,"AAC":98}[R["codec"]]; pk=lambda ch,b:b"$"+bytes([ch])+struct.pack(">H",len(b))+b; o=b"RTSP/1.0 200 OK\r\n"+c.encode()+b"\r\n"
+                    if R["live"]:
+                        # sound as it comes, and a server that waits for receipts
+                        k.sendall(o); st=[time.time(),time.time()]; i=0; ch=R["chan"]; R["rr"]=0
+                        def ear():
+                            try:
+                                while True:
+                                    a=f.read(1)
+                                    if not a: return
+                                    if a==b"$":
+                                        g=f.read(3); z=f.read(struct.unpack(">H",g[1:])[0])
+                                        assert g[0]==ch+1 and z[:2]==b"\x81\xc9" and len(z)%4==0 and z[32:34]==b"\x81\xca",z; st[1]=time.time(); R["rr"]+=1
+                                    else:
+                                        x=a+f.readline(); m=x.split()[0].decode(); n=""
+                                        while True:
+                                            y=f.readline().decode().strip()
+                                            if not y: break
+                                            if y.startswith("CSeq"): n=y
+                                        R["log"].append((m,"","",False)); k.sendall(("RTSP/1.0 200 OK\r\n"+n+"\r\n\r\n").encode())
+                            except (OSError,ValueError): pass
+                        threading.Thread(target=ear,daemon=True).start()
+                        while True:
+                            now=time.time()
+                            if R["strict"] and now-st[1]>2.6 or R["cut"] and now-st[0]>R["cut"]/1000: k.shutdown(socket.SHUT_RDWR); return
+                            while i*.02<now-st[0]+.2: k.sendall(pk(ch,struct.pack(">BBHII",0x80,P,i&65535,i*160,9)+bytes([i%200+20])*160)); i+=1
+                            time.sleep(.02)
                     if R["codec"]=="AAC":
                         for i in range(0,len(R["aus"]),2): g=R["aus"][i:i+2]; o+=pk(0,struct.pack(">BBHII",0x80,0x80|P,i,0,1)+struct.pack(">H",16*len(g))+b"".join(struct.pack(">H",len(x)<<3) for x in g)+b"".join(g))
                     else:

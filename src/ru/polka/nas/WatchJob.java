@@ -32,7 +32,7 @@ public class WatchJob extends JobService {
         JobScheduler js = (JobScheduler) c.getSystemService(JOB_SCHEDULER_SERVICE); if (js.schedule(b.build()) != JobScheduler.RESULT_SUCCESS) js.schedule(new JobInfo.Builder(14, new ComponentName(c, WatchJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setMinimumLatency(ms).build());
     }
     @Override public boolean onStartJob(final JobParameters p) {
-        new Thread() { public void run() { try { look(WatchJob.this); Motion.sweep(WatchJob.this); } finally { StatusWidget.settled(WatchJob.this); jobFinished(p, false); } } }.start(); return true;
+        new Thread() { public void run() { try { if (p.getJobId() == Fresh.JOB) { Fresh.job(WatchJob.this); return; } look(WatchJob.this); Motion.sweep(WatchJob.this); } finally { StatusWidget.settled(WatchJob.this); jobFinished(p, false); } } }.start(); return true;
     }
     @Override public boolean onStopJob(JobParameters p) { return false; }
 

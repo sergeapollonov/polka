@@ -14,7 +14,7 @@ import org.json.*;
 final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Callback, AudioManager.OnAudioFocusChangeListener {
     interface Say { void say(String json); }
     private final FrameLayout root; private final Say out; private final AudioManager am; private final Handler clock = new Handler(Looper.getMainLooper());
-    private FrameLayout box; private View view; private ProgressBar wait; private Surface surf; private boolean soft; private long since; private MediaPlayer mp; private Stream.Entry item; private Feed feed; private int moves, acts; private boolean locked; private int id, at, vw, vh; private boolean video, ready, want, shown, lit; private int[] r = new int[8];
+    private FrameLayout box; private View view; private ProgressBar wait; private Surface surf; private boolean soft; private long since; private MediaPlayer mp; private Stream.Entry item; private Feed feed; private Voice voice; private boolean mute; private int moves, acts; private boolean locked; private int id, at, vw, vh; private boolean video, ready, want, shown, lit; private int[] r = new int[8];
     Peek(FrameLayout root, Say out) { this.root = root; this.out = out; am = (AudioManager) root.getContext().getSystemService(Context.AUDIO_SERVICE); }
 
     /** soft: through a texture of the window. Otherwise the picture gets a surface of its own, as in every video player, with HDR and all. */
@@ -30,9 +30,9 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
         final int me = id; mp = new MediaPlayer();
         mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(video ? AudioAttributes.CONTENT_TYPE_MOVIE : AudioAttributes.CONTENT_TYPE_MUSIC).build());
         if (surf != null) mp.setSurface(surf);
-        mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() { public void onPrepared(MediaPlayer p) { if (p != mp) return; ready = true; if (at > 0) p.seekTo(at); tell("ready", 0, 0); if (want) play(); } });
+        mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() { public void onPrepared(MediaPlayer p) { if (p != mp) return; ready = true; if (mute) p.setVolume(0, 0); if (video && silent(p)) speak(); if (at > 0) p.seekTo(at); tell("ready", 0, 0); if (want) play(); } });
         mp.setOnVideoSizeChangedListener(new MediaPlayer.OnVideoSizeChangedListener() { public void onVideoSizeChanged(MediaPlayer p, int w, int h) { if (p != mp || w <= 0 || h <= 0) return; vw = w; vh = h; place(); tell("size", 0, 0); } });
-        mp.setOnSeekCompleteListener(new MediaPlayer.OnSeekCompleteListener() { public void onSeekComplete(MediaPlayer p) { if (p == mp) tell("seeked", 0, 0); } });
+        mp.setOnSeekCompleteListener(new MediaPlayer.OnSeekCompleteListener() { public void onSeekComplete(MediaPlayer p) { if (p == mp) { if (voice != null) voice.clock(p.getCurrentPosition(), p.isPlaying()); tell("seeked", 0, 0); } } });
         mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() { public void onCompletion(MediaPlayer p) { if (p == mp && ready) { want = false; keep(false); tell("end", 0, 0); } } });
         mp.setOnInfoListener(new MediaPlayer.OnInfoListener() { public boolean onInfo(MediaPlayer p, int w, int x) { if (p != mp) return true;
             if (w == 3) seen(); else if (w == 701) { spin(true); tell("busy", 0, 0); } else if (w == 702) { spin(!lit && !soft); tell("free", 0, 0); } else if (w == 804) tell("mute", 0, 0); else if (w == 805) fail(w, x); return true; } });
@@ -46,7 +46,7 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
         watch(me);
     }
     private void watch(final int me) {
-        clock.postDelayed(new Runnable() { public void run() { if (me != id || mp == null) return; if (ready && mp.isPlaying()) { tell("time", 0, 0); if (video && since == 0) since = SystemClock.elapsedRealtime(); if (video && !told && SystemClock.elapsedRealtime() - since > 2000) { told = true; look(); } } clock.postDelayed(this, 250); } }, 250);
+        clock.postDelayed(new Runnable() { public void run() { if (me != id || mp == null) return; if (voice != null) voice.clock(ready ? mp.getCurrentPosition() : 0, ready && mp.isPlaying()); if (ready && mp.isPlaying()) { tell("time", 0, 0); if (video && since == 0) since = SystemClock.elapsedRealtime(); if (video && !told && SystemClock.elapsedRealtime() - since > 2000) { told = true; look(); } } clock.postDelayed(this, 250); } }, 250);
     }
     private static Feed.Door door(final Stream.Entry e) { return new Feed.Door() { public Feed.Piece open(long from) throws IOException {
         final HttpURLConnection c = e.api.open(e.name, e.ver, e.method, e.params, "bytes=" + from + "-"); boolean ok = false;
@@ -54,12 +54,18 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
             if (all < 0 || !part && from > 0) throw new FileNotFoundException("no ranges"); Feed.Piece p = new Feed.Piece(c.getInputStream(), all, new Closeable() { public void close() { c.disconnect(); } }); ok = true; return p;
         } finally { if (!ok) c.disconnect(); } } }; }
     private boolean told;
+    /** Whether the player of the phone has found no sound in the film. Cameras often write it in a format that Android leaves out. */
+    static boolean silent(MediaPlayer p) { try { for (MediaPlayer.TrackInfo t : p.getTrackInfo()) if (t.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) return false; return true; } catch (RuntimeException e) { return false; } }
+    /** The same question once it plays: the sound is in the film, but nothing decodes it (API 26). */
+    static boolean dumb(MediaPlayer p) { try { PersistableBundle b = (PersistableBundle) MediaPlayer.class.getMethod("getMetrics").invoke(p); return b != null && b.getString("android.media.mediaplayer.audio.codec") == null; } catch (Exception e) { return false; } }
+    private void speak() { if (voice != null || item == null) return; voice = new Voice(door(item)); voice.mute(mute); }
     private void spin(boolean on) { if (wait != null) wait.setVisibility(on ? View.VISIBLE : View.GONE); }
     private void seen() { if (lit) return; lit = true; spin(false); tell("lit", 0, 0); }
     /** Two seconds in: what was decoded, by what, and did any of it reach the screen. The numbers come from the player itself (API 26). */
     private void look() {
-        String s = ""; long frames = -1, lost = 0;
-        try { PersistableBundle b = (PersistableBundle) MediaPlayer.class.getMethod("getMetrics").invoke(mp); String p = "android.media.mediaplayer."; if (b != null) { frames = b.getLong(p + "frames", -1); lost = b.getLong(p + "dropped", 0); s = b.getString(p + "video.mime", "видео нет") + " " + b.getString(p + "video.codec", "без декодера") + ", " + b.getString(p + "audio.mime", "звука нет") + " " + b.getString(p + "audio.codec", ""); } } catch (Exception e) { s = "без данных"; }
+        String s = ""; long frames = -1, lost = 0; boolean dumb = false;
+        try { PersistableBundle b = (PersistableBundle) MediaPlayer.class.getMethod("getMetrics").invoke(mp); String p = "android.media.mediaplayer."; if (b != null) { frames = b.getLong(p + "frames", -1); lost = b.getLong(p + "dropped", 0); dumb = dumb(mp); s = b.getString(p + "video.mime", "видео нет") + " " + b.getString(p + "video.codec", "без декодера") + ", " + b.getString(p + "audio.mime", "звука нет") + " " + b.getString(p + "audio.codec", ""); } } catch (Exception e) { s = "без данных"; }
+        if (dumb) speak(); if (voice != null && voice.about().length() > 0) s += ", \u0432 \u0444\u0430\u0439\u043b\u0435 " + voice.about();
         int[] on = new int[2]; view.getLocationInWindow(on); s += ", " + vw + "x" + vh + ", кадров " + frames + ", потеряно " + lost + ", " + (soft ? "текстура" : "поверхность") + " " + view.getWidth() + "x" + view.getHeight() + " в " + on[0] + ":" + on[1] + ", " + (shown ? "открыта" : "закрыта") + ", " + (lit ? "первый кадр был" : "первого кадра не было");
         try { out.say(new JSONObject().put("id", id).put("e", "facts").put("say", s).put("lit", lit || soft && frames > lost).put("has", vw > 0).put("soft", soft).put("on", mp.isPlaying()).put("at", mp.getCurrentPosition()).toString()); } catch (Exception e) { }
     }
@@ -73,8 +79,8 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
     private void keep(boolean on) { if (box != null) box.setKeepScreenOn(on); }
     @SuppressWarnings("deprecation") void play() { want = true; if (!ready || mp == null) return; am.requestAudioFocus(this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT); mp.start(); keep(true); tell("play", 0, 0); }
     /** What the page asks travels on several threads: whoever comes late is not listened to. */
-    void act(int no, String d, int to) { if (d.equals("seek")) { seek(to); return; } if (no < acts) return; acts = no; if (d.equals("play")) play(); else pause(); }
-    void pause() { want = false; if (!ready || mp == null) return; if (mp.isPlaying()) mp.pause(); keep(false); tell("pause", 0, 0); }
+    void act(int no, String d, int to) { if (d.equals("seek")) { seek(to); return; } if (d.equals("mute")) { mute = to == 1; if (ready && mp != null) mp.setVolume(mute ? 0 : 1, mute ? 0 : 1); if (voice != null) voice.mute(mute); return; } if (no < acts) return; acts = no; if (d.equals("play")) play(); else pause(); }
+    void pause() { want = false; if (!ready || mp == null) return; if (mp.isPlaying()) mp.pause(); if (voice != null) voice.clock(mp.getCurrentPosition(), false); keep(false); tell("pause", 0, 0); }
     void seek(int to) { at = to; if (ready && mp != null) mp.seekTo(to); }
     /** In pixels: the part of the page that may be covered, then the whole place of the picture, then whether anything lies over it. */
     void move(int id, int no, int[] to) { if (id != this.id || box == null || no < moves) return; moves = no; r = to; shown = to[6] == 1; place(); light(); }
@@ -88,7 +94,7 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
         FrameLayout.LayoutParams v = (FrameLayout.LayoutParams) view.getLayoutParams(); v.gravity = Gravity.TOP | Gravity.LEFT; v.width = w; v.height = h; v.leftMargin = (cw - w) / 2; v.topMargin = fy - cy + (fh - h) / 2; view.setLayoutParams(v);
         final int top = fy - cy, round = r[7]; if (soft) box.setOutlineProvider(new ViewOutlineProvider() { @Override public void getOutline(View x, Outline o) { o.setRoundRect(0, top, cw, top + fh, round); } });
     }
-    @SuppressWarnings("deprecation") void close() { if (feed != null) feed.close(); feed = null; item = null;
+    @SuppressWarnings("deprecation") void close() { if (voice != null) voice.close(); voice = null; if (feed != null) feed.close(); feed = null; item = null;
         clock.removeCallbacksAndMessages(null); id = 0; since = 0; ready = want = lit = shown = told = false; vw = vh = 0; r = new int[8]; MediaPlayer p = mp; mp = null; if (p != null) { am.abandonAudioFocus(this); p.release(); }
         if (box != null) { FrameLayout b = box; box = null; if (view instanceof TextureView) ((TextureView) view).setSurfaceTextureListener(null); else ((SurfaceView) view).getHolder().removeCallback(this); view = null; wait = null; root.removeView(b); } if (surf != null) { if (soft) surf.release(); surf = null; }
     }

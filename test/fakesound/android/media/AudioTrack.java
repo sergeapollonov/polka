@@ -1,0 +1,6 @@
+package android.media;
+/** Plays in real time into a list of what was heard and when. */
+public class AudioTrack { public static final int MODE_STREAM = 1, STATE_INITIALIZED = 1; public static java.io.ByteArrayOutputStream heard = new java.io.ByteArrayOutputStream(); public static int flushes, tracks; final int rate, cap; long wrote, from; boolean on;
+  public static int getMinBufferSize(int r, int c, int e) { return 640; } public AudioTrack(int s, int r, int c, int e, int size, int m) { rate = r; cap = size / 2; tracks++; } public int getState() { return 1; }
+  long played() { return on ? Math.min(wrote, (System.nanoTime() / 1000 - from) * rate / 1000000) : 0; } public synchronized void play() { on = true; from = System.nanoTime() / 1000; } public void pause() { } public synchronized void flush() { wrote = 0; from = System.nanoTime() / 1000; flushes++; } public void release() { } public int getPlaybackHeadPosition() { return (int) played(); }
+  public int write(byte[] b, int off, int len) { while (wrote - played() + len / 2 > cap) try { Thread.sleep(5); } catch (InterruptedException e) { } synchronized (this) { if (wrote == played()) { from = System.nanoTime() / 1000 - wrote * 1000000 / rate; } wrote += len / 2; } synchronized (heard) { heard.write(b, off, len); } return len; } }

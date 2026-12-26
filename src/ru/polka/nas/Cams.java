@@ -35,12 +35,19 @@ final class Cams {
 
     // ---- turning
 
-    private static final Set<String> WAYS = new HashSet<String>(Arrays.asList("up", "down", "left", "right")); private static int turn; static long LONGEST = 10000;
-    /** on: starts to move or stops. The stop is also sent by itself after ten seconds: should the phone lose the network under a finger, the camera must not turn for ever. */
+    private static final Set<String> WAYS = new HashSet<String>(Arrays.asList("up", "down", "left", "right")); static long LONGEST = 10000, AGAIN = 1500; private static int turns;
+    /** What still has to be stopped: camera and axis, and the number of the start. */
+    private static final Map<String, Integer> turning = new HashMap<String, Integer>();
+    /** on: starts to move or stops. The stop is also sent by itself after ten seconds, and one that did not get through is sent again: should the phone lose the network under a finger, the camera must not turn for ever. */
     static void move(final Syno s, final int cam, final String way, boolean on) throws IOException, JSONException {
-        boolean zoom = way.equals("in") || way.equals("out"); if (!zoom && !WAYS.contains(way)) throw new IllegalArgumentException("way");
-        final int my; synchronized (Cams.class) { my = ++turn; } send(s, cam, way, on);
-        if (on) { Thread t = new Thread("turn") { public void run() { try { Thread.sleep(LONGEST); } catch (InterruptedException e) { return; } synchronized (Cams.class) { if (turn != my) return; } for (int i = 0; i < 3; i++) try { send(s, cam, way, false); return; } catch (Exception e) { try { Thread.sleep(1500); } catch (InterruptedException x) { return; } } } }; t.setDaemon(true); t.start(); }
+        boolean zoom = way.equals("in") || way.equals("out"); if (!zoom && !WAYS.contains(way)) throw new IllegalArgumentException("way"); String k = System.identityHashCode(s) + ":" + cam + (zoom ? "z" : "m"); Integer my;
+        if (on) { synchronized (turning) { my = ++turns; turning.put(k, my); } halt(s, cam, way, k, my, LONGEST); send(s, cam, way, true); return; } // also if the answer to the start is lost: it may have got through
+        synchronized (turning) { my = turning.get(k); }
+        try { send(s, cam, way, false); } catch (IOException e) { if (my != null) halt(s, cam, way, k, my, AGAIN); throw e; } done(k, my);
+    }
+    private static void done(String k, Integer my) { synchronized (turning) { if (my != null && my.equals(turning.get(k))) turning.remove(k); } }
+    private static void halt(final Syno s, final int cam, final String way, final String k, final Integer my, final long after) {
+        Thread t = new Thread("turn") { public void run() { long rest = after; for (int i = 0; i < 40; i++, rest = AGAIN) { try { Thread.sleep(rest); } catch (InterruptedException e) { return; } synchronized (turning) { if (!my.equals(turning.get(k))) return; } try { send(s, cam, way, false); done(k, my); return; } catch (Exception e) { /* once more */ } } } }; t.setDaemon(true); t.start();
     }
     private static void send(Syno s, int cam, String way, boolean on) throws IOException, JSONException {
         boolean zoom = way.equals("in") || way.equals("out"); JSONObject d = new JSONObject().put("cameraId", cam).put(zoom ? "control" : "direction", way).put("moveType", on ? "Start" : "Stop"); if (!zoom) d.put("speed", 3);
@@ -109,8 +116,12 @@ final class Cams {
     /** The stream with sound. It is not encrypted, so it is given out only for a private address, that is at home or over a VPN. */
     static String loud(Syno s, int cam) throws IOException, JSONException {
         String u = paths(s, cam).optString("rtspPath"), host = s.host(); // the address that has just answered with the right certificate
-        if (s.relayed() || !InetAddress.getByName(host).isSiteLocalAddress()) throw new IOException("CAM away"); return rtsp(u, host);
+        InetAddress at = InetAddress.getByName(host); if (s.relayed() || !at.isSiteLocalAddress() && !(shared(at) && tunnel())) throw new IOException("CAM away"); return rtsp(u, host);
     }
+    /** 100.64.0.0/10: Tailscale gives out such addresses, but so do mobile operators... */
+    static boolean shared(InetAddress a) { byte[] b = a.getAddress(); return b.length == 4 && b[0] == 100 && (b[1] & 0xC0) == 64; }
+    /** ...so the phone itself must have one inside a VPN, which encrypts everything. */
+    private static boolean tunnel() { try { for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) if (n.isUp() && n.getName().matches("(tun|wg|tailscale)\\d*")) for (InetAddress a : Collections.list(n.getInetAddresses())) if (shared(a)) return true; } catch (IOException e) { } catch (RuntimeException e) { } return false; }
     static String rtsp(String u, String host) throws IOException { Matcher m = RTSP.matcher(u); if (!m.matches() || m.group(1) != null && !m.group(1).matches("[A-Za-z0-9._~%-]+:[A-Za-z0-9._~%-]+")) throw new IOException("CAM mute"); return "rtsp://" + (m.group(1) == null ? "" : m.group(1) + "@") + host + ":" + (m.group(2) == null ? "554" : m.group(2)) + m.group(3); }
 
     /** Cuts a stream of pictures (multipart/x-mixed-replace) into pictures. */

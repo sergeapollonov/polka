@@ -184,7 +184,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
         switch (m) {
             case "boot": {
                 JSONObject o = new JSONObject().put("dark", dark()).put("transfers", Transfers.json()).put("tab", startTab).put("limit", Transfers.limit(this, new JSONObject())).put("vlc", vlc());
-                o.put("list", store.open()).put("current", store.currentId()).put("insets", new JSONArray(insets)).put("backup", Backup.json(this)).put("watch", WatchJob.json(this)).put("offline", Offline.json(this)).put("app", appState()).put("music", new JSONTokener(MusicService.json()).nextValue()).put("free", Free.json()).put("pairs", Pairs.json(this)).put("contacts", Contacts.json(this)).put("hinge", getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle"));
+                o.put("list", store.open()).put("current", store.currentId()).put("insets", new JSONArray(insets)).put("backup", Backup.json(this)).put("watch", WatchJob.json(this)).put("offline", Offline.json(this)).put("app", appState()).put("news", Fresh.json(this)).put("music", new JSONTokener(MusicService.json()).nextValue()).put("free", Free.json()).put("pairs", Pairs.json(this)).put("contacts", Contacts.json(this)).put("hinge", getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle"));
                 synchronized (incoming) { if (clip != null) o.put("clip", clip); clip = null; if (jump != null) o.put("jump", jump); jump = null; }
                 synchronized (scanned) { o.put("scanned", new JSONArray(scanned)); scanned.clear(); }
                 synchronized (incoming) { o.put("incoming", describe(incoming)); incoming.clear(); ready = true; }
@@ -227,6 +227,9 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 final Intent[] ways = { new Intent(Intent.ACTION_VIEW).setDataAndType(DocumentsContract.buildRootUri(DocsProvider.AUTH, id), "vnd.android.document/root").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION), new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra("android.provider.extra.INITIAL_URI", at) };
                 runOnUiThread(new Runnable() { public void run() { for (Intent i : ways) try { startActivity(i); return; } catch (RuntimeException e) { /* this phone has no such window: the next way */ } emit("nodocs", "null"); } }); return null;
             }
+            case "news": Fresh.set(this, a.getBoolean("on"), a.optBoolean("push")); if (a.optBoolean("push")) askNotes(); return Fresh.json(this);
+            case "newsLook": Fresh.schedule(this); Fresh.look(this, a.optBoolean("force")); return Fresh.json(this);
+            case "newsSeen": Fresh.seen(this, a.getString("ver")); return null;
             case "docs": app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
             case "offAdd": Offline.add(this, store.currentId(), a.getString("path")); askNotes(); Offline.inApp(getApplicationContext()); return Offline.json(this);
             case "offRemove": Offline.remove(this, store.currentId(), a.getString("path")); return Offline.json(this);
@@ -337,6 +340,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 return null;
             }
             case "backup": Backup.configure(this, a, store.currentId()); if (a.getBoolean("on")) { askNotes(); Backup.inApp(getApplicationContext(), false); } return Backup.json(this);
+            case "backupDirs": return Backup.folders(this);
             case "backupNow": askNotes(); Backup.inApp(getApplicationContext(), true); return null;
             case "battery": runOnUiThread(new Runnable() { public void run() { for (Intent i : new Intent[] { new Intent("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", Uri.parse("package:" + getPackageName())), new Intent("android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS") }) try { startActivity(i); return; } catch (RuntimeException e) { } } }); return null;
             case "backupGet": return Backup.json(this);

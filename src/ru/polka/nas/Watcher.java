@@ -8,11 +8,11 @@ import android.os.*;
 
 /** "Always in the background": stays alive with a quiet notification, sends pictures as soon as the camera has finished them and, if asked to, looks every minute whether the cameras of the NAS have noticed something. */
 public class Watcher extends Service {
-    private final Handler h = new Handler(Looper.getMainLooper()); private ContentObserver eye; private ConnectivityManager.NetworkCallback net; private static volatile boolean up;
+    private final Handler h = new Handler(Looper.getMainLooper()); private ContentObserver eye; private ConnectivityManager.NetworkCallback net; private static volatile boolean up; private static final java.util.concurrent.atomic.AtomicBoolean asking = new java.util.concurrent.atomic.AtomicBoolean();
     private final Runnable go = new Runnable() { public void run() { h.removeCallbacks(this); Backup.auto(Watcher.this); h.postDelayed(this, 15 * 60000L); } };
     private void soon(long ms) { h.removeCallbacks(go); h.postDelayed(go, ms); }
 
-    private final Runnable cams = new Runnable() { public void run() { h.removeCallbacks(this); if (!Motion.often(Watcher.this)) return; new Thread() { public void run() { Motion.sweep(Watcher.this); } }.start(); h.postDelayed(this, 60000L); } };
+    private final Runnable cams = new Runnable() { public void run() { h.removeCallbacks(this); if (!Motion.often(Watcher.this)) return; if (asking.compareAndSet(false, true)) new Thread() { public void run() { try { Motion.sweep(Watcher.this); } finally { asking.set(false); } } }.start(); h.postDelayed(this, 60000L); } };
     private static boolean photos(Context c) { SharedPreferences p = Backup.prefs(c); return p.getBoolean("on", false) && p.getBoolean("always", false); }
     static void keep(Context c) {
         boolean on = photos(c) || Motion.often(c); Intent i = new Intent(c, Watcher.class);
@@ -41,5 +41,5 @@ public class Watcher extends Service {
     @Override public IBinder onBind(Intent i) { return null; }
 
     /** After a restart of the phone or an update of the app. */
-    public static final class Boot extends BroadcastReceiver { @Override public void onReceive(Context c, Intent i) { String a = i.getAction(); if (Intent.ACTION_BOOT_COMPLETED.equals(a) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) { Backup.schedule(c); keep(c); } } }
+    public static final class Boot extends BroadcastReceiver { @Override public void onReceive(Context c, Intent i) { String a = i.getAction(); if (Intent.ACTION_BOOT_COMPLETED.equals(a) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) { Backup.schedule(c); Fresh.schedule(c); keep(c); } } }
 }
