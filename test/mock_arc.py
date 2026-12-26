@@ -14,7 +14,7 @@ def cgi(name,q,post,body):
     a=q.get("action",""); ok=lambda **k:dict(success=True,**k); B=lambda:json.loads(body or "{}"); A["log"].append((name,dict(q),post,body))
     need=lambda:None if post else (_ for _ in ()).throw(AssertionError("POST wanted: "+name+str(q)))
     if name=="getArcReleaseInfo": return ok(installed=A["loader"],status="update available",tag="5.0.16",notes="",url="",updateAllUrl="",message="")
-    if name=="getSysStatic": return dict(result=dict(dsmInfo=[dict(model="SA6400",version="7.2.2",build="72806",sn="SECRET",hostname="nas")],loaderInfo=[dict(llabel="Arc",lversion=A["loader"],lbuild="26.12.01",laccesstoken="TOKENSECRET")],packageInfo=[dict(name="arc-control",displayname="Arc Control",version=A["pkg"],description="")],cpuInfo=[dict(cpu="Hardware",model="Intel(R) Core(TM) i5-14400",sockets=1,cores="10",threads="16",governor="schedutil",driver="acpi-cpufreq",vm=False,hwp=True,cppc=False,maxClockMhz=4700,board="ASRock",kernel="5.10.55",memory="64 GB")],iGPUInfo=[],storageControllers=[],nvmeDisks=[],networkInfo=[]))
+    if name=="getSysStatic": return dict(result=dict(dsmInfo=[dict(model="SA6400",version="7.2.2",build="72806",sn="SECRET",hostname="nas")],loaderInfo=[dict(llabel=A.get("label","Arc"),lversion=A["loader"],lbuild="26.12.01",laccesstoken="TOKENSECRET")],packageInfo=[dict(name="arc-control",displayname="Arc Control",version=A["pkg"],description="")],cpuInfo=[dict(cpu="Hardware",model="Intel(R) Core(TM) i5-14400",sockets=1,cores="10",threads="16",governor="schedutil",driver="acpi-cpufreq",vm=False,hwp=True,cppc=False,maxClockMhz=4700,board="ASRock",kernel="5.10.55",memory="64 GB")],iGPUInfo=[],storageControllers=[],nvmeDisks=[],networkInfo=[]))
     if name=="loaderUpdate":
         if a in("update","rebuild","both"): need(); A["job"]=dict(success=True,status="running",step="download",percent=5,message="Downloading",job=a,tag=q.get("tag","")); A["tick"]=0; return ok(started=True,job=a)
         if a=="status":
@@ -122,7 +122,7 @@ epyc7002:
 class Hub(BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def do_GET(s):
-        p=s.path; G["hits"].append(p); T=dict(arc=G["loader"],**{"arc-control":"arc-control_x64_5.1.41-0","arc-configs":"26.12.23"})
+        p=s.path; G["hits"].append(p); T=dict(arc=G["loader"],arx="2.0.17",**{"arc-control":"arc-control_x64_5.1.41-0","arc-configs":"26.12.23"})
         def out(c,b=b"",**h):
             s.send_response(c); [s.send_header(k.replace("_","-"),v) for k,v in h.items()]; s.send_header("Content-Length",str(len(b))); s.end_headers(); s.wfile.write(b)
         if p.startswith("/mode/"): G.update(api=p.endswith("api"),limit=p.endswith("limit")); return out(200)

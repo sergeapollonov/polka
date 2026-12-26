@@ -108,7 +108,7 @@ def handle(page,m,a):
     if m=="noteAttach":
         d=a["data"]; q=dict({k:json.dumps(v) for k,v in d.items()},api="SYNO.NoteStation.Note",method="set",_sid=st["sid"],attachment=json.dumps([dict(action="create",name="file0",source="IMG.jpg",ref=a["ref"])])); d=json.loads(http(q)); assert d["success"]; return d["data"]
     if m in("past","phoneNew"): return []
-    if m=="arcLook": return dict(loader="5.0.16",control="5.1.41-0",builds=["7.2.2-72806-0"],platform="epyc7002",at=1)
+    if m=="arcLook": return dict(loader={"arc":"5.0.16","arx":"2.0.17"}.get(a.get("kind"),""),kind=a.get("kind"),control="5.1.41-0",builds=["7.2.2-72806-0"],platform="epyc7002",at=1)
     if m=="arcMark": return None
     if m=="look": return None
     if m=="api":

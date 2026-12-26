@@ -31,11 +31,12 @@ final class Arc {
     /** arc-control_x64_5.1.41-0 gives 5.1.41-0 */
     static String bare(String tag) { return tag.replaceFirst("^arc-control[A-Za-z0-9.-]*?_(?:x64[^_]*_)?", "").replaceFirst("^[vV]", ""); }
 
-    static JSONObject look(String model) throws IOException { try {
-        JSONObject o = new JSONObject(); String loader = bare(latest("arc")); o.put("loader", loader);
+    /** Arc and Arx are two loaders with numbers of their own: Arx 2.x goes with Arc 5.x, and neither can be updated to the other. kind: arc, arx, or empty when it is not known; then nothing is said about new versions. */
+    static JSONObject look(String model, String kind) throws IOException { try {
+        JSONObject o = new JSONObject().put("kind", kind); String loader = kind.equals("arc") || kind.equals("arx") ? bare(latest(kind)) : ""; o.put("loader", loader);
         try { String t = latest("arc-control"); o.put("control", bare(t)).put("controlTag", t); } catch (IOException e) { o.put("controlError", Errors.of(e)); }
         try { String t = latest("arc-configs"); JSONObject b = builds(new ByteArrayInputStream(read(WEB + "arc-configs/releases/download/" + t + "/configs-" + t + ".zip", 8 << 20)), model); o.put("platform", b.optString("platform")).put("builds", b.getJSONArray("builds")).put("table", t); } catch (IOException e) { o.put("tableError", Errors.of(e)); }
-        try { o.put("notes", section(new String(read(RAW + "arc/main/CHANGELOG.md", 2 << 20), "UTF-8"), loader)); } catch (IOException e) { o.put("notes", ""); }
+        if (loader.length() == 0) o.put("notes", ""); else try { o.put("notes", section(new String(read(RAW + kind + "/main/CHANGELOG.md", 2 << 20), "UTF-8"), loader)); } catch (IOException e) { o.put("notes", ""); }
         if (o.has("control")) try { o.put("controlNotes", section(new String(read(RAW + "arc-control/main/CHANGELOG.md", 2 << 20), "UTF-8"), o.getString("control").replaceFirst("-\\d+$", ""))); } catch (IOException e) { o.put("controlNotes", ""); }
         return o.put("model", model).put("at", System.currentTimeMillis());
     } catch (JSONException e) { throw new IOException(e); } }

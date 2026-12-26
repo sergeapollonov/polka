@@ -84,7 +84,7 @@ async function diagnose() {
   await t('Предпросмотр', async () => (PK.past ? PK.past + '. Потом ' : '') + PK.why || 'не запускался, откройте видео и повторите');
   await t('История', async () => (await native('past')).length + ' замеров');
   out.push('Экран: ' + innerWidth + ' × ' + innerHeight + ' условных точек, ' + Math.round(innerWidth * devicePixelRatio) + ' × ' + Math.round(innerHeight * devicePixelRatio) + ' пикселей' + (S.hinge ? ', раскладной' : '') + ', тема ' + skinKey() + ', вид ' + (D.fold ? 'раскладушка' : D.low ? 'горизонтальный' : D.desk ? 'планшет' : D.wide ? 'две панели' : 'телефон'));
-  const text = 'Polka 8.8, ' + ({ home: 'домашний адрес', quick: 'QuickConnect напрямую', relay: 'QuickConnect, ретранслятор' }[S.via] || 'внешний адрес') + '\n' + out.join('\n'), bad = out.filter(l => l.includes('ОШИБКА')).length;
+  const text = 'Polka 8.8.1, ' + ({ home: 'домашний адрес', quick: 'QuickConnect напрямую', relay: 'QuickConnect, ретранслятор' }[S.via] || 'внешний адрес') + '\n' + out.join('\n'), bad = out.filter(l => l.includes('ОШИБКА')).length;
   sh.set(h('h2', null, bad ? 'Не прошло проверок: ' + bad : 'Всё работает'), h('p', null, 'В отчёте нет имён файлов, адресов и серийных номеров.'), h('div', { className: 'fp', style: { 'white-space': 'pre-wrap', 'word-break': 'normal' } }, text), h('div', { className: 'btns' }, h('button', { className: 'btn go', on: { click: () => { native('copy', { text }); toast('Отчёт скопирован'); } } }, ic('copy'), 'Скопировать отчёт')));
 }
 

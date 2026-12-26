@@ -14,7 +14,7 @@ final class Plus {
     static Object call(Context c, Store store, Syno s, String m, JSONObject a) throws Exception {
         String nas = store.currentId();
         if (m.equals("arc")) return s.arc(a.getString("path"), a.isNull("body") ? null : a.getString("body"));
-        if (m.equals("arcLook")) return look(c, a.getString("model"), a.optBoolean("force"));
+        if (m.equals("arcLook")) return look(c, a.getString("model"), a.optString("kind"), a.optBoolean("force"));
         if (m.equals("arcMark")) { SharedPreferences p = WatchJob.prefs(c); if (a.isNull("loader") && a.isNull("control")) p.edit().remove("arc:" + nas).apply(); else p.edit().putString("arc:" + nas, a.toString()).apply(); return null; }
         if (m.equals("arcSave")) { Transfers.T t = new Transfers.T(); t.kind = "down"; t.api = s; t.name = a.getString("name"); t.cgi = a.getString("path"); t.path = "ARC Control"; t.size = -1; Transfers.add(c, t); return null; }
         if (m.equals("exec")) return Shade.exec(c, nas, a.getInt("port"), a.getString("cmd"), a.isNull("trust") ? null : a.getString("trust"), 120);
@@ -39,10 +39,10 @@ final class Plus {
         return NO;
     }
     /** Asked from GitHub at most every six hours, unless the person wants it now. */
-    static JSONObject look(Context c, String model, boolean force) throws Exception {
-        SharedPreferences p = c.getSharedPreferences("arc", Context.MODE_PRIVATE); JSONObject was = null; try { was = new JSONObject(p.getString("look", "")); } catch (JSONException e) { } if (was != null && !was.optString("model").equals(model)) was = null;
+    static JSONObject look(Context c, String model, String kind, boolean force) throws Exception {
+        SharedPreferences p = c.getSharedPreferences("arc", Context.MODE_PRIVATE); JSONObject was = null; try { was = new JSONObject(p.getString("look", "")); } catch (JSONException e) { } if (was != null && (!was.optString("model").equals(model) || !was.optString("kind").equals(kind))) was = null;
         if (!force && was != null && Math.abs(System.currentTimeMillis() - was.optLong("at")) < 6 * 3600000L && !was.has("tableError")) return was;
-        JSONObject o = Arc.look(model); if (was != null && o.has("tableError") && was.has("builds")) o.put("builds", was.get("builds")).put("table", was.opt("table")).put("platform", was.optString("platform")); p.edit().putString("look", o.toString()).apply(); return o;
+        JSONObject o = Arc.look(model, kind); if (was != null && o.has("tableError") && was.has("builds")) o.put("builds", was.get("builds")).put("table", was.opt("table")).put("platform", was.optString("platform")); p.edit().putString("look", o.toString()).apply(); return o;
     }
     private static JSONObject cast(Context c, Syno s, JSONObject a) throws Exception {
         JSONObject o = a.getJSONObject("item"); String host = a.getString("host"), name = o.getString("name"), url; boolean video = a.getBoolean("video"); InetAddress me = Dlna.mine(host); if (me.isAnyLocalAddress() || me.isLoopbackAddress() && !host.startsWith("127.")) throw new IOException("LAN"); Stream.Entry e = new Stream.Entry(); e.api = s;
