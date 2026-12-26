@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app">Полка</string>
+    <string name="app">Polka</string>
     <string name="widget">NAS: место и диски</string>
     <string name="widget_mini">NAS: кольцо</string>
     <string name="widget_strip">NAS: строка</string>

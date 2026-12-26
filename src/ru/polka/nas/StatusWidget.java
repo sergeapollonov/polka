@@ -55,8 +55,8 @@ public class StatusWidget extends AppWidgetProvider {
         String name, free, brief, state, time, label, shots = "", copy = ""; boolean bad, gone, wake, copyBad; int pct = -1; JSONArray vols = new JSONArray(), disks = new JSONArray(); final Tally.Out going = Status.last;
         Look(Context c) {
             Store s = new Store(c); String id = s.currentId(); JSONObject n = s.find(id), o = null; SharedPreferences p = prefs(c); try { o = new JSONObject(p.getString(id, "")); } catch (JSONException e) { }
-            name = n == null ? "Полка" : n.optString("name").length() > 0 ? n.optString("name") : n.optString("model").length() > 0 ? n.optString("model") : "NAS"; java.text.DateFormat f = android.text.format.DateFormat.getTimeFormat(c); gone = WatchJob.prefs(c).getInt("miss:" + id, 0) >= 2; wake = gone && !macs(c).isEmpty();
-            if (o == null) { free = "Нет данных"; state = "Откройте Полку"; time = ""; label = "нет данных"; pct = 0; }
+            name = n == null ? "Polka" : n.optString("name").length() > 0 ? n.optString("name") : n.optString("model").length() > 0 ? n.optString("model") : "NAS"; java.text.DateFormat f = android.text.format.DateFormat.getTimeFormat(c); gone = WatchJob.prefs(c).getInt("miss:" + id, 0) >= 2; wake = gone && !macs(c).isEmpty();
+            if (o == null) { free = "Нет данных"; state = "Откройте Polka"; time = ""; label = "нет данных"; pct = 0; }
             else {
                 double t = o.optDouble("total", 0), v = o.optDouble("free", 0); int b = o.optInt("bad"); long at = o.optLong("time"); boolean today = android.text.format.DateUtils.isToday(at); String when = f.format(new Date(at)); if (!today) when = new java.text.SimpleDateFormat("dd.MM", Locale.ROOT).format(new Date(at)) + ", " + when;
                 free = "Свободно " + Tally.size(v); pct = Face.used(t, v); time = when; bad = b > 0 || gone; brief = Tally.size(v); state = gone ? "NAS не отвечает" : b == 0 ? "Диски в порядке, до " + o.optInt("hot") + "°" : b == 1 ? o.optString("first") : "Замечаний: " + b; label = gone ? "нет связи" : b > 0 ? Face.notes(b) : "занято";

@@ -504,7 +504,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
     /** With the lock on, the app is blank in the list of recent apps and cannot be captured. */
     private void secure() { if (app().getBoolean("lock", false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE); }
     private void ask(final Answer to) {
-        android.hardware.biometrics.BiometricPrompt.Builder b = new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Полка");
+        android.hardware.biometrics.BiometricPrompt.Builder b = new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Polka");
         if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(0xFF | 0x8000); else b.setDeviceCredentialAllowed(true); // fingerprint or face, else the PIN of the phone
         b.build().authenticate(new CancellationSignal(), new Executor() { public void execute(Runnable r) { runOnUiThread(r); } }, new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
             @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r) { to.done(""); }
@@ -532,7 +532,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
         super.onStart(); Status.front = true; Backup.schedule(this); Watcher.keep(this); Backup.auto(getApplicationContext()); secure();
         if (!app().getBoolean("lock", false) || asking || (unlocked && SystemClock.elapsedRealtime() - leftAt < 60000)) return;
         unlocked = false; web.setVisibility(View.INVISIBLE); peek.cover(true); askNow = true; if (cover != null) return;
-        android.widget.Button b = new android.widget.Button(this); b.setText("Открыть Полку"); b.setAllCaps(false); b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { unlock(); } });
+        android.widget.Button b = new android.widget.Button(this); b.setText("Открыть Polka"); b.setAllCaps(false); b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { unlock(); } });
         cover = b; root.addView(b, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     }
     @Override protected void onStop() { super.onStop(); peek.pause(); Status.front = false; if (unlocked) leftAt = SystemClock.elapsedRealtime(); }

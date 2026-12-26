@@ -30,7 +30,7 @@ function drawPick(add) {
       !LG.busy && h('button', { type: 'button', className: 'btn lfind', on: { click: look } }, LG.found ? 'Искать ещё раз' : 'Найти NAS в этой сети')].flat().filter(Boolean)); };
   const look = async () => { if (LG.busy) return; LG.busy = true; if (here()) show(); let l = []; try { l = await native('scan'); } catch (e) {} LG.busy = false; LG.found = l; if (LG.show) LG.show(); };
   LG.show = () => { if (here()) show(); };
-  $('#app').replaceChildren(h('div', { className: 'login pick' }, h('div', { className: 'lhead' }, inside && ib('back', 'Назад', loginBack), !own.length && !add && nasPic(4, ''), h('h1', null, add ? 'Добавить NAS' : own.length ? 'Выберите NAS' : 'Полка'), !own.length && !add && h('p', null, 'Файлы, фото и сам NAS в одном приложении')),
+  $('#app').replaceChildren(h('div', { className: 'login pick' }, h('div', { className: 'lhead' }, inside && ib('back', 'Назад', loginBack), !own.length && !add && nasPic(4, ''), h('h1', null, add ? 'Добавить NAS' : own.length ? 'Выберите NAS' : 'Polka'), !own.length && !add && h('p', null, 'Файлы, фото и сам NAS в одном приложении')),
     h('div', { className: 'lbody' }, upNote(), host), h('div', { className: 'lfoot' }, h('button', { type: 'button', className: 'btn wide', on: { click: () => form({ url: '' }) } }, 'Ввести адрес или QuickConnect'))));
   show(); if (!own.length) look();
 }

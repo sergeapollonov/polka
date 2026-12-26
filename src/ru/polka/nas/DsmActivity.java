@@ -50,7 +50,7 @@ public class DsmActivity extends Activity {
                     X509Certificate k = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(c));
                     ok = host != null && host.equals(Uri.parse(e.getUrl()).getHost()) && s.known(k, e.getPrimaryError() == SslError.SSL_IDMISMATCH);
                 } catch (Exception z) { }
-                if (ok) h.proceed(); else { h.cancel(); Toast.makeText(DsmActivity.this, "Сертификат NAS не тот, что сохранён в Полке", Toast.LENGTH_LONG).show(); }
+                if (ok) h.proceed(); else { h.cancel(); Toast.makeText(DsmActivity.this, "Сертификат NAS не тот, что сохранён в Polka", Toast.LENGTH_LONG).show(); }
             }
         });
         web.setWebChromeClient(new WebChromeClient() {

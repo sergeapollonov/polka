@@ -16,7 +16,7 @@ final class Tally {
         Out o = new Out(); o.down = i.downAll > 0 && i.upAll == 0; int all = i.upAll + i.downAll, n = i.up + i.down; boolean photos = i.backup && all == 0;
         if (photos) o.title = i.photoAll == 0 ? "Ищем новые фото" : "Фото на NAS: " + Math.min(i.photo + 1, i.photoAll) + " из " + i.photoAll;
         else if (all > 0) o.title = (i.downAll == 0 ? "Загрузка на NAS: " : i.upAll == 0 ? "Скачивание: " : "Передача: ") + Math.min(n + 1, all) + " из " + all;
-        else o.title = i.other.length() > 0 ? i.other : "Полка работает";
+        else o.title = i.other.length() > 0 ? i.other : "Polka работает";
         if (!past.isEmpty() && (i.done < past.getLast()[1] || now - past.getLast()[0] > 10000)) past.clear(); // another batch, a file from the start again or a long sleep
         past.add(new long[] { now, i.done }); while (past.size() > 2 && now - past.getFirst()[0] > 12000) past.removeFirst();
         long span = now - past.getFirst()[0]; double v = span >= 2500 ? (i.done - past.getFirst()[1]) * 1000.0 / span : 0; List<String> t = new ArrayList<String>();

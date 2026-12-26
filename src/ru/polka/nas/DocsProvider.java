@@ -23,8 +23,8 @@ public class DocsProvider extends DocumentsProvider {
     private boolean on() { return getContext().getSharedPreferences("app", Context.MODE_PRIVATE).getBoolean("docs", false); }
     @Override public boolean onCreate() { HandlerThread t = new HandlerThread("docs"); t.start(); io = new Handler(t.getLooper()); return true; }
     private Syno nas(String id) throws FileNotFoundException {
-        if (!on()) throw new FileNotFoundException("Выключено в настройках Полки");
-        try { return new Store(getContext()).syno(id.substring(0, id.indexOf('|'))); } catch (IOException e) { throw new FileNotFoundException("Войдите в Полку"); }
+        if (!on()) throw new FileNotFoundException("Выключено в настройках Polka");
+        try { return new Store(getContext()).syno(id.substring(0, id.indexOf('|'))); } catch (IOException e) { throw new FileNotFoundException("Войдите в Polka"); }
     }
     private static String path(String id) { return id.substring(id.indexOf('|') + 1); }
     private static String parent(String id) { return id.substring(0, id.lastIndexOf('/')); }
@@ -38,7 +38,7 @@ public class DocsProvider extends DocumentsProvider {
             JSONArray l = new Store(getContext()).open();
             for (int i = 0; i < l.length(); i++) { JSONObject o = l.getJSONObject(i); if (!o.optBoolean("signed")) continue;
                 String n = o.optString("name").length() > 0 ? o.optString("name") : o.optString("model").length() > 0 ? o.optString("model") : "NAS";
-                c.newRow().add("root_id", o.getString("id")).add("document_id", o.getString("id") + "|").add("title", n).add("summary", "Полка").add("icon", R.mipmap.ic).add("mime_types", "*/*")
+                c.newRow().add("root_id", o.getString("id")).add("document_id", o.getString("id") + "|").add("title", n).add("summary", "Polka").add("icon", R.mipmap.ic).add("mime_types", "*/*")
                     .add("flags", DocumentsContract.Root.FLAG_SUPPORTS_CREATE | DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD); }
         } catch (JSONException e) { }
         return c;
