@@ -23,14 +23,16 @@ final class Copies {
     }
     static String why(JSONObject t, long now) {
         String state = t.optString("state"), status = t.optString("status"), r = t.optString("last_bkp_result");
-        if (state.matches("unauth|broken|endofservice|relinkable|error.*")) return "state";
+        if (state.equals("error_detect")) return ""; // no error: the integrity check is running
+        if (state.equals("restore_only")) return "only";
         if (status.length() > 0 && !status.equals("none")) return ""; // busy: its result is not known yet
+        if (state.matches("unauth|broken|endofservice|relinkable|error.*")) return "state";
         if (r.matches("cancel|suspend.*")) return "cancel"; if (r.equals("partial")) return "partial"; if (r.equals("failed_checking")) return "check"; // DSM words it as waiting to check the server: the copy has no outcome yet
-        if (r.length() > 0 && !r.matches("done|success|none")) return "failed";
+        if (r.length() > 0 && !r.matches("done|success|none|backingup|resuming")) return "failed";
         JSONObject s = t.optJSONObject("schedule"); long next = time(t.optString("next_bkp_time"));
         return s != null && s.optBoolean("schedule_enable") && next > 0 && now - next > 86400000L ? "late" : "";
     }
-    static String say(String why) { return why.equals("state") ? "нет связи с хранилищем копий" : why.equals("cancel") ? "прервана" : why.equals("check") ? "ждёт связи с хранилищем копий" : why.equals("partial") ? "сделана не полностью" : why.equals("late") ? "не запустилась по расписанию" : "не удалась"; }
+    static String say(String why) { return why.equals("only") ? "хранилище повреждено, можно только восстановить" : why.equals("state") ? "нет связи с хранилищем копий" : why.equals("cancel") ? "прервана" : why.equals("check") ? "ждёт связи с хранилищем копий" : why.equals("partial") ? "сделана не полностью" : why.equals("late") ? "не запустилась по расписанию" : "не удалась"; }
     /** 2026/12/10 03:00 as if it were UTC; 0 when it is not a time. */
     static long time(String s) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{4})[/-](\\d\\d?)[/-](\\d\\d?) (\\d\\d?):(\\d\\d).*").matcher(s); if (!m.matches()) return 0;

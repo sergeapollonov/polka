@@ -68,11 +68,19 @@ final class Ssh {
         return odd(c == null ? e : c, m);
     }
     /** The first of the addresses with an open port: at home that is not always the one the web API uses. */
-    static String reach(List<String> hosts, final int port) throws IOException {
+    static String reach(List<String> hosts, final int port) throws IOException { return open(hosts, port, true).get(0); }
+    private static volatile String good = "";
+    /** The address behind which the known NAS is. From home the outside name often leads to the router, which may have an SSH of its own: a key it does not share with the NAS. No name or password is sent. */
+    static String pick(List<String> hosts, int port, String known) throws IOException {
+        if (known == null || known.length() == 0 || hosts.size() < 2) return reach(hosts, port); String g = good; if (g.startsWith(known + " ") && hosts.contains(g.substring(known.length() + 1))) { List<String> l = new ArrayList<String>(hosts); l.remove(g.substring(known.length() + 1)); l.add(0, g.substring(known.length() + 1)); hosts = l; }
+        List<String> l = open(hosts, port, false); if (l.size() > 1) for (String h : l) for (String k : KEYS) try { link(h, port, "polka", "", null, k).disconnect(); } catch (KeyError e) { if (e.fp.equals(known)) { good = known + " " + h; return h; } } catch (IOException e) { /* this kind of key is not there */ }
+        return l.get(0);
+    }
+    private static List<String> open(List<String> hosts, final int port, boolean first) throws IOException { List<String> r = new ArrayList<String>();
         final IOException[] bad = new IOException[hosts.size()]; Thread[] all = new Thread[hosts.size()]; long end = System.currentTimeMillis() + 7000; // all are tried at once, the order says only which one is preferred
         for (int i = 0; i < all.length; i++) { final int n = i; final String h = hosts.get(i); all[i] = new Thread("reach") { public void run() { Socket s = new Socket(); try { s.connect(new InetSocketAddress(h, port), 5000); } catch (IOException e) { bad[n] = e; } catch (RuntimeException e) { bad[n] = new IOException(e); } finally { try { s.close(); } catch (IOException e) { } } } }; all[i].setDaemon(true); all[i].start(); }
-        for (int i = 0; i < all.length; i++) { try { all[i].join(Math.max(1, end - System.currentTimeMillis())); } catch (InterruptedException e) { throw new InterruptedIOException(); } if (!all[i].isAlive() && bad[i] == null) return hosts.get(i); } // looking up a name has no limit of its own
-        throw bad[0] == null ? new SocketTimeoutException() : bad[0];
+        for (int i = 0; i < all.length; i++) { try { all[i].join(Math.max(1, end - System.currentTimeMillis())); } catch (InterruptedException e) { throw new InterruptedIOException(); } if (!all[i].isAlive() && bad[i] == null) { r.add(hosts.get(i)); if (first) return r; } } // looking up a name has no limit of its own
+        if (!r.isEmpty()) return r; throw bad[0] == null ? new SocketTimeoutException() : bad[0];
     }
     /** Goes as far as the key of the server, without a name or a password: enough to tell whether the terminal can work. */
     static String probe(String host, int port) throws IOException {

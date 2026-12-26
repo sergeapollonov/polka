@@ -26,6 +26,7 @@ async function nasLoad() {
 let polling = false;
 async function nasTick() {
   if ((comes(N.err) || DEAD.test(N.err)) && !N.busy && S.signed && S.tab === 'nas' && !document.hidden && !layers.length && Date.now() - N.at > 20000) return nasLoad(); // look whether it came back // live figures; patched in place so that nothing jumps under the finger
+  if (S.signed && S.tab === 'nas' && !document.hidden && !layers.length && (N.copies || []).some(copyBusy) && Date.now() - (N.copyAt || 0) > 15000) { N.copyAt = Date.now(); copiesLoad(); }
   if (polling || !S.signed || S.tab !== 'nas' || S.up || document.hidden || !N.sys || N.err) return; polling = true; const me = S.cur, my = N.run = (N.run || 0) + 1;
   try { const u = await syno('Core.System.Utilization', 1, 'get'); if (me === S.cur && my === N.run) { N.util = u; const net = (u.network || []).find(n => n.device === 'total') || {}; N.hist.push({ cpu: num(u.cpu.user_load) + num(u.cpu.system_load) + num(u.cpu.other_load), mem: num(u.memory.real_usage), rx: num(net.rx), tx: num(net.tx) }); if (N.hist.length > 40) N.hist.shift(); const g = $('#live'); if (g) g.replaceWith(live()); if (skin().conts && Date.now() - (N.contAt || 0) > 15000) contsLoad(); } }
   catch (e) { if (my === N.run && NETERR.includes(e)) { N.err = e; draw(); } } if (my === N.run) polling = false;

@@ -29,7 +29,7 @@ final class Plus {
         if (m.equals("exec")) return Shade.exec(c, nas, a.getInt("port"), a.getString("cmd"), a.isNull("trust") ? null : a.getString("trust"), 120);
         if (m.equals("shade")) { SharedPreferences p = Shade.prefs(c); if (a.has("k")) { if (a.isNull("v")) p.edit().remove(a.getString("k")).commit(); else p.edit().putString(a.getString("k"), a.getJSONObject("v").put("nas", nas).toString()).commit(); } return new JSONObject().put("copy", new JSONObject(p.getString("copy", "{}"))).put("cmd", new JSONObject(p.getString("cmd", "{}"))); }
         if (m.equals("past")) { JSONArray l = new JSONArray(); for (JSONObject o : Past.read(Past.file(c.getFilesDir(), nas))) l.put(o); return l; }
-        if (m.equals("md5")) return JSONObject.quote(s.md5(a.getString("path")));
+        if (m.equals("md5")) return s.md5(a.getString("path"));
         if (m.equals("pairs")) return Pairs.json(c);
         if (m.equals("pairAdd")) {
             JSONArray l = Pairs.list(c); for (int i = 0; i < l.length(); i++) { JSONObject o = l.getJSONObject(i); String x = o.getString("path") + "/", y = a.getString("path") + "/"; if (o.getString("nas").equals(nas) && o.getString("tree").equals(a.getString("tree")) || o.getString("nas").equals(nas) && (x.startsWith(y) || y.startsWith(x)) && (o.getString("mode").equals("both") || a.getString("mode").equals("both"))) throw new IOException("PAIRED"); }

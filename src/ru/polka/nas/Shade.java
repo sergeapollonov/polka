@@ -28,7 +28,7 @@ public abstract class Shade extends TileService {
     /** One command on the NAS over SSH. need: the key of the server has not been confirmed, or the password is not kept. */
     static JSONObject exec(Context c, String nas, int port, String cmd, String trust, int seconds) throws Exception {
         Store store = new Store(c); Syno s = store.syno(nas); try { s.checkHome(); } catch (IOException e) { } if (s.relayed()) throw new IOException("QUICK ssh"); JSONObject o = store.find(nas); String pw = store.password(nas), known = trust != null ? trust : o.optString("sshKey", null); if (known != null && known.length() == 0) known = null; if (pw == null) return new JSONObject().put("need", "pass");
-        try { Ssh.Result r = Ssh.run(Ssh.reach(s.hosts(), port), port, o.getString("user"), pw, known, cmd, seconds); if (trust != null) store.set(nas, "sshKey", trust); return new JSONObject().put("code", r.code).put("out", r.out).put("cut", r.cut); }
+        try { Ssh.Result r = Ssh.run(Ssh.pick(s.hosts(), port, known), port, o.getString("user"), pw, known, cmd, seconds); if (trust != null) store.set(nas, "sshKey", trust); return new JSONObject().put("code", r.code).put("out", r.out).put("cut", r.cut); }
         catch (Ssh.KeyError e) { return new JSONObject().put("need", e.changed ? "changed" : "key").put("fp", e.fp).put("type", e.type); } catch (Ssh.AuthError e) { return new JSONObject().put("need", "pass").put("wrong", true); }
     }
 }

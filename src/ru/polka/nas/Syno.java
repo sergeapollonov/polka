@@ -169,7 +169,7 @@ public class Syno {
     /** The host in use now, for connections other than the web API. */
     public String host() throws IOException { return new URL(way()).getHost(); }
     /** All addresses the NAS may answer at besides the web API, the one in use first. */
-    public List<String> hosts() throws IOException { Set<String> l = new LinkedHashSet<String>(); l.add(host()); if (home != null) l.add(new URL(home).getHost()); if (!only) l.add(new URL(base).getHost()); return new ArrayList<String>(l); }
+    public List<String> hosts() throws IOException { Set<String> l = new LinkedHashSet<String>(); if (home != null && (tls != null || atHome())) l.add(new URL(home).getHost()); l.add(host()); if (home != null) l.add(new URL(home).getHost()); if (!only) l.add(new URL(base).getHost()); return new ArrayList<String>(l); }
     public String at() { return route; }
     public String session() { return sid(route); }
     public String session(String at) { return sid(at); }
@@ -177,6 +177,9 @@ public class Syno {
     public boolean known(X509Certificate c, boolean nameOnly) {
         try { String fp = fingerprint(c); return fp.equals(pin) || (atHome() && (fp.equals(homePin) || (nameOnly && issuedFor(c, new URL(base).getHost())))); } catch (Exception e) { return false; }
     }
+    private volatile IOException homeBad;
+    /** Why the home address was of no use the last time. */
+    public IOException homeFault() { return homeBad; }
     public boolean atHome() { return home != null && route.equals(home); }
     /** Looks whether the home address answers and is the same NAS. Nothing secret is sent before that is known. */
     public void checkHome() throws IOException {
@@ -187,8 +190,8 @@ public class Syno {
             c.setConnectTimeout(1500); c.setReadTimeout(4000);
             if (!parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) throw new IOException("NOT_DSM");
             if (h.startsWith("http:") && base.startsWith("https:")) { boolean must = proved; tls = null; tlsBad = 0; if (homeTls() == null && must) { tlsBad = 0; if (homeTls(3500) == null) throw new ConnectException("connect: not proved to be the NAS"); } } // one slow answer is no reason to leave
-            if (h.equals(home)) route = h;
-        } catch (IOException e) { route = rest(); if (route.equals(quick) && !only) strayed = System.currentTimeMillis(); throw map(e); }
+            if (h.equals(home)) route = h; homeBad = null;
+        } catch (IOException e) { homeBad = e; route = rest(); if (route.equals(quick) && !only) strayed = System.currentTimeMillis(); throw map(e); }
         finally { c.disconnect(); }
     }
     /** This address does not answer: go on over the next one. True if the request surely was not sent, so it may be repeated. */

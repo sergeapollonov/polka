@@ -330,3 +330,4 @@ label.f small{display:block;margin-top:5px;font-size:13.5px}label.f select{displ
 .row.long.said .nm,.row.long.said .mt{white-space:normal;overflow-wrap:anywhere}
 .said.new{background:var(--tint)}
 .card2.pads{margin:0 14px 12px;width:auto}
+.cpb{display:block;height:5px;margin:7px 14px 3px 0}.cpb i{display:block}.spage .row .mt:has(.cpb){white-space:normal}

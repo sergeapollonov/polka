@@ -68,6 +68,8 @@ for l in x.stdout.splitlines():
     _,n,q,w=l.split("\t") if l.count("\t")==3 else l.split("\t")+[""]; g=",".join(str(a) for a, in db.execute(q)); print("PASS" if g==w else "FAIL","folders:",n,"" if g==w else (g,w,q))
 print("\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
 x=r(f"rm -rf /tmp/tn; mkdir /tmp/tn; javac -nowarn -encoding UTF-8 -cp {j}:lib/jsch.jar -d /tmp/tn "+" ".join(S+k+".java" for k in "News Arc Syno Quick Throttle Errors Ssh Curve".split())+" test/ru/polka/nas/NewsTest.java"+f" 2>/tmp/tn.err; JAVA_TOOL_OPTIONS= java -cp /tmp/tn:{j} ru.polka.nas.NewsTest"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+x=r(f"javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/tn src/ru/polka/nas/ToPage.java test/ru/polka/nas/ToPageTest.java; JAVA_TOOL_OPTIONS= java -cp /tmp/tn:{j} ru.polka.nas.ToPageTest"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+src=open("src/ru/polka/nas/MainActivity.java",encoding="utf-8").read(); print("PASS" if src.count("reply(id, true,")==1 and "reply(id, true, ToPage.json(" in src else "FAIL","answer: there is no other way to the page")
 # the backup itself
 import os,time
 if os.path.exists("/tmp/phone.db"): os.remove("/tmp/phone.db")

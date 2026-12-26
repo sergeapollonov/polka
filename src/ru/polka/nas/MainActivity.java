@@ -173,8 +173,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
         @JavascriptInterface public void call(final int id, final String method, final String args) {
             pool.execute(new Runnable() { public void run() {
                 try {
-                    Object r = handle(method, new JSONObject(args));
-                    reply(id, true, r == null ? "null" : r.toString());
+                    reply(id, true, ToPage.json(handle(method, new JSONObject(args))));
                 } catch (Throwable e) { reply(id, false, JSONObject.quote(Errors.of(e))); }
             } });
         }
@@ -232,7 +231,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "newsSeen": Fresh.seen(this, a.getString("ver")); return null;
             case "said": return Said.read(Said.file(getFilesDir(), store.currentId()));
             case "saidClear": Said.forget(Said.file(getFilesDir(), store.currentId())); return null;
-            case "story": return need().story();
+            case "story": { Syno s = need(); IOException e = s.homeFault(); return s.story() + (e == null ? "" : ", дом: " + Errors.of(e).replaceAll("^cert:.*", "cert")); }
             case "docs": app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
             case "offAdd": Offline.add(this, store.currentId(), a.getString("path")); askNotes(); Offline.inApp(getApplicationContext()); return Offline.json(this);
             case "offRemove": Offline.remove(this, store.currentId(), a.getString("path")); return Offline.json(this);
@@ -295,7 +294,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 String known = a.isNull("trust") ? o.optString("sshKey", null) : a.getString("trust"), pw = a.isNull("pass") ? store.password(id) : a.getString("pass");
                 if (pw == null) return new JSONObject().put("need", "pass");
                 try {
-                    ssh = new Ssh(Ssh.reach(s.hosts(), a.getInt("port")), a.getInt("port"), o.getString("user"), pw, known, a.getInt("cols"), a.getInt("rows"), new Ssh.Out() {
+                    ssh = new Ssh(Ssh.pick(s.hosts(), a.getInt("port"), known), a.getInt("port"), o.getString("user"), pw, known, a.getInt("cols"), a.getInt("rows"), new Ssh.Out() {
                         public void text(String t) throws InterruptedException { room.tryAcquire(5, TimeUnit.SECONDS); emit("tty", JSONObject.quote(t)); } // waits until the page has drawn enough
                         public void closed(String why) { if (ttyRoom == room) emit("ttyEnd", JSONObject.quote(why)); }
                     });
@@ -304,7 +303,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 if (!a.isNull("trust")) store.set(id, "sshKey", a.getString("trust"));
                 return new JSONObject();
             }
-            case "sshProbe": { Syno s = need(); if (s.relayed()) throw new IOException("QUICK ssh"); return Ssh.probe(Ssh.reach(s.hosts(), a.getInt("port")), a.getInt("port")); }
+            case "sshProbe": { Syno s = need(); if (s.relayed()) throw new IOException("QUICK ssh"); final String kept = store.find(store.currentId()).optString("sshKey", ""); return Ssh.probe(Ssh.pick(s.hosts(), a.getInt("port"), kept), a.getInt("port")); }
             case "ttyIn": { Ssh t = ssh; if (t != null) t.write(a.getString("s")); return null; }
             case "ttyAck": { Semaphore r = ttyRoom; if (r != null) r.release(); return null; }
             case "ttySize": { Ssh t = ssh; if (t != null) t.size(a.getInt("cols"), a.getInt("rows")); return null; }

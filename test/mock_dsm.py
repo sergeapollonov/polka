@@ -395,7 +395,7 @@ def extra(s,q,a,m):
         if m=="get": return s.ok(dict(t,source={"share_list":{"Документы":{},"photo":{}},"folder_list":[],"app_name_list":["Hyper Backup"]}))
         if m=="suspend": ACTS.append((m,t["task_id"])); t["status"]="none"; t["last_bkp_result"]="suspend"; return s.ok()
         if m in("resume","discard"): ACTS.append((m,t["task_id"])); t["status"]="backup" if m=="resume" else "none"; t["last_bkp_result"]="done" if m=="resume" else "cancel"; return s.ok()
-        if m=="status": assert q["blOnline"]=="false"; return s.ok(dict(t,last_bkp_success_time=bkp(0,"",ago=54)["last_bkp_time"] if t["last_bkp_result"]!="done" else t["last_bkp_time"],last_bkp_error="Destination is full" if t["last_bkp_result"]=="failed" else ""))
+        if m=="status": assert q["blOnline"]=="false"; return s.ok(dict(t,last_bkp_success_time=bkp(0,"",ago=54)["last_bkp_time"] if t["last_bkp_result"]!="done" else t["last_bkp_time"],last_bkp_error="Destination is full" if t["last_bkp_result"]=="failed" else "",**({"progress":dict(progress=7,show_progress=True,step="data_backup")} if t["status"]!="none" or t["state"]=="error_detect" else {})))
         ACTS.append((m,t["task_id"])); t["status"]="backup" if m=="backup" else "none"; return s.ok()
     if n=="Backup.Target":
         if m in("error_detect","error_detect_cancel"):
