@@ -1,6 +1,6 @@
-<img src="docs/1-cover.jpg" alt="Полка: файлы, фото и сам NAS в одном приложении для Android" width="100%">
+<img src="docs/1-cover.jpg" alt="Polka: файлы, фото и сам NAS в одном приложении для Android" width="100%">
 
-<h1 align="center">Полка</h1>
+<h1 align="center">Polka</h1>
 
 <p align="center">Файлы, фото, заметки и управление NAS в одном приложении.<br>
 Для Synology и XPEnology. Android 10 и новее, Google-сервисы не нужны, около 1,1 МБ, без рекламы.</p>
