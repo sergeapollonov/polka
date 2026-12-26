@@ -9,10 +9,14 @@ function readUrl(t) {
   if (!/^https?:\/\//i.test(u)) u = (/:5000$/.test(u) ? 'http://' : 'https://') + u; let o; try { o = new URL(u); } catch (e) { return null; }
   const bare = !o.port && !/:\d+$/.test(u) && o.protocol === 'https:' && /[a-z]/i.test(o.hostname);
   if (qc) u = o.protocol + '//' + o.hostname; else if (!o.port && !/:\d+$/.test(u)) u = o.protocol + '//' + o.hostname + (o.protocol === 'https:' ? ':5001' : ':5000'); else u = o.protocol + '//' + o.hostname + ':' + (o.port || (o.protocol === 'https:' ? 443 : 80));
-  return { u, o, qc, bare };
+  return { u, o, qc, bare: bare && !qc };
 }
 /* true, false, or null when there is nothing to ask: QuickConnect finds the NAS itself */
 async function alive(url) { const r = readUrl(url); if (!r || r.qc) return null; const t = u => native('alive', { url: u }).catch(() => false); return await t(r.u) || (r.bare ? t('https://' + r.o.hostname + ':443') : false); }
+/* Where exactly DSM answers: { url, st } or { seen: { port: why not } } */
+async function dsmAt(r) { if (r.bare) return native('where', { host: r.o.hostname }); const st = await native('look', { url: r.u }); return /^(ok|self)$/.test(st) ? { url: r.u, st } : { seen: { [r.o.port || r.u.match(/:(\d+)$/)[1]]: st } }; }
+const noDsm = s => s === 'busy' ? 'прокси не достучался до NAS' : s === 'tls' ? 'не https' : /^redirect/.test(s) ? 'перенаправляет на ' + s.slice(9) : /^notdsm/.test(s) ? 'отвечает не DSM' + (s.length > 7 ? ', код ' + s.slice(7) : '') : 'не отвечает';
+function sayNo(w, r) { const l = Object.entries(w.seen); if (l.every(x => x[1] === 'host')) return err('host'); return 'DSM здесь не нашлась. ' + l.map(([p, s]) => 'Порт ' + p + ': ' + noDsm(s) + '.').join(' ') + (r.bare ? ' Если порт другой, допишите его: ' + r.o.hostname + ':8443.' : ''); }
 const LG = { found: null, busy: false, seq: 0 };
 const upNote = () => S.up && h('div', { className: 'warn' }, 'Войдите, и мы продолжим загрузку: ' + files(S.up.items.length) + '.');
 
@@ -40,14 +44,16 @@ function drawLogin(msg, st) {
   const f = (k, label, a, more) => { const i = h('input', { value: st[k] || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, ...a, on: { input: e => { st[k] = e.target.value; }, change: () => { if (k === 'url') probe(); } } }); return h('div', { className: 'lf' }, h('label', null, h('small', null, label), i), more && more(i)); };
   const btn = h('button', { type: 'submit', className: 'btn gold wide' }, 'Войти'), out = h('div', { className: 'warn bad', role: 'alert', hidden: !msg }, msg || ''), pic = nasPic(4, ''), cap = h('p', { role: 'status' }), title = h('h1', null, st.name || 'Вход в NAS'), at0 = st.url;
   const say = t => { out.textContent = t; out.hidden = false; out.scrollIntoView({ block: 'nearest' }); };
-  let pn = 0; const probe = async () => { const my = ++pn, u = st.url, r = readUrl(u), set = (a, t) => { pic.dataset.st = a; cap.textContent = t; }; if (st.name) title.textContent = u === at0 ? st.name : 'Вход в NAS'; if (!r) return set('', u.trim() ? 'Адрес записан с ошибкой' : 'Впишите адрес NAS'); if (r.qc) return set('ok', 'Связь через QuickConnect'); set('wait', 'Проверяем адрес'); const v = await alive(u); if (my === pn && pic.isConnected) set(v ? 'ok' : 'off', v ? r.u.startsWith('http:') ? 'NAS отвечает, без шифрования' : 'NAS отвечает' : 'По этому адресу никто не отвечает'); };
+  let pn = 0; const probe = async () => { const my = ++pn, u = st.url, r = readUrl(u), set = (a, t) => { pic.dataset.st = a; cap.textContent = t; }; if (st.name) title.textContent = u === at0 ? st.name : 'Вход в NAS'; if (!r) return set('', u.trim() ? 'Адрес записан с ошибкой' : 'Впишите адрес NAS'); if (r.qc) return set('ok', 'Связь через QuickConnect'); set('wait', 'Проверяем адрес'); const w = await dsmAt(r).catch(() => ({ seen: {} })); if (my !== pn || !pic.isConnected) return; if (w.url) return set('ok', 'NAS отвечает' + (r.u.startsWith('http:') ? ', без шифрования' : r.bare && /:443$/.test(w.url) ? ' на порту 443' : '')); set('off', Object.values(w.seen).every(s => /^(host|timeout|refused|net)$/.test(s)) ? 'По этому адресу никто не отвечает' : 'По этому адресу отвечает не DSM'); };
   const run = async pin => { if (!st.url.trim() || !st.user || !st.pass) return say('Заполните адрес, логин и пароль.'); const r0 = readUrl(st.url); if (!r0) return say('Адрес записан с ошибкой. Пример: https://192.168.1.10:5001'); let u = r0.u; const { o, qc, bare } = r0;
     if (/^http:/i.test(u) && st.plain !== u && !await ask('Войти без шифрования?', 'По http пароль и файлы идут открытым текстом. Годится только для домашней сети или VPN.', 'Войти', 'del')) return; if (/^http:/i.test(u)) st.plain = u;
     btn.disabled = true; btn.textContent = qc ? 'Ищем NAS через QuickConnect' : 'Подключаемся'; out.hidden = true;
     const enterAt = x => native('login', { url: x, user: st.user, pass: st.pass, otp: (st.otp || '').replace(/\s/g, ''), remember: st.keep, pin: pin || null });
-    try { let r; try { r = await enterAt(u); } catch (e) { if (qc || !bare || !['timeout', 'refused', 'net'].includes(e)) throw e; u = 'https://' + o.hostname + ':443'; r = await enterAt(u); } setState(r); // a name without a port may sit behind a proxy on 443
+    try { if (bare) { const w = await dsmAt(r0); if (!w.url) throw { no: sayNo(w, r0) }; u = w.url; } // a name without a port: DSM may be on 5001 or behind a proxy on 443
+      setState(await enterAt(u));
       await enter(); if (S.up && !S.up.dest && !S.up.space) setDest(); return; }
-    catch (e) { const s = String(e); btn.disabled = false; btn.textContent = 'Войти';
+    catch (e) { btn.disabled = false; btn.textContent = 'Войти'; if (e && e.no) return say(e.no); const s = String(e);
+      if (s === 'notdsm') { const w = await dsmAt(r0).catch(() => null); if (w && w.seen) return say(sayNo(w, r0)); }
       if (s.startsWith('cert:')) return sheet(x => x.set(h('h2', null, 'Это точно ваш NAS?'), h('p', null, 'Android не знает этот сертификат. Для домашнего NAS это обычно, но сверьте отпечаток SHA-256 с сертификатом в DSM: «Безопасность», «Сертификат». Если адрес чужой или сеть общественная, не продолжайте.'), h('div', { className: 'fp' }, s.slice(5)), h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => x.close() } }, 'Отмена'), h('button', { className: 'btn go', on: { click: () => { x.close(); run(s.slice(5)); } } }, 'Доверять'))));
       if (s === 'auth:403' && st.otp == null) { st.otp = ''; st.pin = pin; drawLogin('', st); const i = $('.otp input'); if (i) i.focus(); return; }
       say(err(e)); if (['timeout', 'refused', 'net'].includes(s)) { pic.dataset.st = 'off'; cap.textContent = 'NAS не отвечает'; } } };

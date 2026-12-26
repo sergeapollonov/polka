@@ -110,6 +110,6 @@ def go(pg,ck,W,T,B,D,back,ev,shot,errs):
         for i,f in enumerate(["arcPage()","spacePage('/Видео')","pastPage()","cmdsPage()","arcFans()","arcCopies()"]):
             pg.evaluate("closeAll();tab('nas')"); pg.evaluate(f); W(700); shot("k%d%s"%(i,nm)); o=pg.evaluate("[document.documentElement.scrollWidth,innerWidth,[...document.querySelectorAll('.spage *')].filter(e=>{const r=e.getBoundingClientRect();return r.right>innerWidth+1&&r.width>0&&!e.closest('.dupr,.clog,.strip,.crumbs,svg')}).map(e=>e.className+':'+(e.textContent||'').slice(0,30)).slice(0,3)]"); ck(o[0]<=o[1] and not o[2],"%s, page %d: nothing sticks out %s"%(nm,i,o[2]))
     pg.evaluate("closeAll()"); q=lambda s:pg.evaluate("s=>found(s).map(x=>x.t)",s); ck("ARC" in q("загрузчик") and "Корзина" in q("вернуть удалённые") and "Дубликаты фото" in q("одинаковые") and "Куда делось место" in q("большие файлы"),"everything is found by search")
-    pg.set_viewport_size({"width":412,"height":892}); pg.evaluate("void diagnose()"); until(pg,lambda:"Polka 8" in pg.locator(".fp").last.inner_text(),9000); t=pg.locator(".fp").last.inner_text(); print(t); ck("Polka 8.6" in t and "ОШИБКА" not in t and "SECRET" not in t,"diagnostics")
+    pg.set_viewport_size({"width":412,"height":892}); pg.evaluate("void diagnose()"); until(pg,lambda:"Polka 8" in pg.locator(".fp").last.inner_text(),9000); t=pg.locator(".fp").last.inner_text(); print(t); ck("Polka 8.8" in t and "ОШИБКА" not in t and "SECRET" not in t,"diagnostics")
     print("errors:",errs)
 main(go)

@@ -309,6 +309,8 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 store.quick(id, q); tell(s); return state().put("relay", relay);
             }
             case "alive": return Lan.alive(a.getString("url"));
+            case "look": return Where.look(a.getString("url"));
+            case "where": return Where.find(a.getString("host"), 5001, 443);
             case "scan": { List<String> l = Lan.scan(); return new JSONArray(l); }
             case "wake": { JSONArray l = a.getJSONArray("macs"); List<String> k = new ArrayList<String>(); for (int i = 0; i < l.length(); i++) k.add(l.getString(i)); Lan.wake(k); return null; }
             case "peekOff": { final int n = a.getInt("id"); synchronized (this) { if (n != peekNo) return null; Stream.unpeek(); } runOnUiThread(new Runnable() { public void run() { if (n == peekNo) peek.close(); } }); return null; } // a late goodbye must not close the next one
@@ -376,6 +378,9 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "noteOpen": {
                 Transfers.T t = new Transfers.T(); t.kind = a.getString("how"); t.api = need(); t.note = a.getString("note"); t.key = a.getString("file"); t.name = a.getString("name"); t.path = "Заметка"; t.size = a.optLong("size", -1); askNotes(); Transfers.add(this, t); return null;
             }
+            case "qbSet": store.qbit(store.currentId(), a.isNull("url") ? null : a.getString("url"), a.optString("user"), a.optString("pass"), a.isNull("pin") ? null : a.getString("pin")); return state();
+            case "qb": { Qbit q = store.qbit(store.currentId()); String what = a.getString("m");
+                if (what.equals("list")) return q.list(); if (what.equals("link")) q.add(a.getString("url"), null, null, a.optString("dir")); else if (what.equals("file")) q.add(null, picked.get(a.getInt("item")).getString("name"), bytes(a.getInt("item"), 10 << 20), a.optString("dir")); else q.act(what, a.getString("hash"), a.optBoolean("files")); return null; }
             case "torrent": {
                 Map<String, String> f = new LinkedHashMap<String, String>(); if (a.optString("dest").length() > 0) f.put("destination", a.getString("dest"));
                 need().form("SYNO.DownloadStation.Task", 3, "create", false, f, new Syno.Part("file", picked.get(a.getInt("item")).getString("name"), "application/x-bittorrent", bytes(a.getInt("item"), 10 << 20))); return null;

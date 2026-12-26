@@ -88,6 +88,8 @@ def handle(page,m,a):
         return dict(state(),relay=True)
     if m=="thumbTest": return {"bytes":18000}
     if m=="alive": return st.get("alive",True)
+    if m=="look": return st.get("dsm") or ("ok" if st.get("alive",True) else "timeout")
+    if m=="where": w=st.get("where") or {"5001":"self","443":"timeout"}; g=[p for k in("ok","self") for p in("5001","443") if w[p]==k]; return dict(seen=w,**(dict(url="https://%s:%s"%(a["host"],g[0]),st=w[g[0]]) if g else {}))
     if m=="scan": return ["https://192.168.1.10:5001","http://192.168.1.31:5000"]
     if m=="backupGet": return BK
     if m=="battery": BK["exempt"]=True; return None
@@ -108,7 +110,7 @@ def handle(page,m,a):
     if m in("past","phoneNew"): return []
     if m=="arcLook": return dict(loader="5.0.16",control="5.1.41-0",builds=["7.2.2-72806-0"],platform="epyc7002",at=1)
     if m=="arcMark": return None
-    if m=="dsm": return None
+    if m=="look": return None
     if m=="api":
         if OFF[0]: raise Exception("timeout")
         d=json.loads(http(dict(a["params"],api=a["api"],method=a["method"],_sid=st["sid"])))

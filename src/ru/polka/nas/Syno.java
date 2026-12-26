@@ -130,6 +130,11 @@ public class Syno {
         tlsBad = System.currentTimeMillis(); return null;
     }
     private static final String HELLO = "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth";
+    /** Asks this very address whether it is DSM. Neither login nor password is sent. */
+    void hello() throws IOException {
+        HttpURLConnection c = conn(base, HELLO, false);
+        try { c.setConnectTimeout(5000); c.setReadTimeout(8000); if (!parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) throw new IOException("NOT_DSM"); } catch (IOException e) { throw map(e); } finally { c.disconnect(); }
+    }
     private boolean homeHost(String at) { try { return home != null && !at.equals(base) && new URL(at).getHost().equals(new URL(home).getHost()); } catch (MalformedURLException e) { return false; } }
     /** Whether the NAS answers at any of its addresses. Short waits: this is asked again and again while the connection is gone. */
     public boolean alive() {
@@ -209,7 +214,7 @@ public class Syno {
     }
 
     private HttpURLConnection conn(String path) throws IOException { return conn(way(), path, true); }
-    private HttpURLConnection conn(String at, String path, boolean secrets) throws IOException {
+    HttpURLConnection conn(String at, String path, boolean secrets) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(at + path).openConnection();
         if (c instanceof HttpsURLConnection) {
             ((HttpsURLConnection) c).setSSLSocketFactory(ssl);
@@ -231,7 +236,7 @@ public class Syno {
     public List<HttpURLConnection> underWay() { synchronized (busy) { return new ArrayList<HttpURLConnection>(busy); } }
     public void drop(List<HttpURLConnection> l) { for (HttpURLConnection c : l) if (busy.contains(c)) c.disconnect(); }
 
-    private IOException map(IOException e) {
+    IOException map(IOException e) {
         if (e instanceof SSLException && seenFp != null) { String f = seenFp; seenFp = null; return new CertError(f); }
         return e;
     }

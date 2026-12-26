@@ -41,7 +41,7 @@
 
 ## Управление NAS
 
-Диски, контейнеры, процессы, резервные копии, терминал SSH и настройки DSM без браузера.
+Диски, контейнеры, процессы, резервные копии, терминал SSH и настройки DSM без браузера. Загрузки через Download Station или qBittorrent, на выбор.
 
 <img src="docs/7-control.jpg" alt="Диски, контейнеры и резервные копии" width="100%">
 
@@ -70,7 +70,7 @@
 EB:10:03:19:7C:2D:7A:FD:65:4C:EF:E5:78:D1:3C:52:52:67:BA:EF:28:09:A0:A6:21:C3:F3:A8:D5:B3:D6:D4
 ```
 
-Проверить: `apksigner verify --print-certs Polka-8.6.apk`
+Проверить: `apksigner verify --print-certs Polka-8.8.apk`
 
 </details>
 
