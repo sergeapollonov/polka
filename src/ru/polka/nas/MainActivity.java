@@ -204,7 +204,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Motion.forget(this, id); Past.file(getFilesDir(), id).delete(); Said.forget(Said.file(getFilesDir(), id));
                 Syno s = store.forget(id); final Syno gone = s; runOnUiThread(new Runnable() { public void run() { if (gone != null && !MusicService.list.isEmpty() && MusicService.list.get(0).api == gone) MusicService.command("stop", 0); } }); if (m.equals("remove")) store.remove(id);
                 DocsProvider.changed(this); StatusWidget.draw(this);
-                if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) s.logout();
+                if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) { Stream.drop(s); s.logout(); }
                 return state();
             }
             case "has": return new JSONObject().put("yes", need().has(a.getString("api")));
@@ -232,7 +232,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "said": return Said.read(Said.file(getFilesDir(), store.currentId()));
             case "saidClear": Said.forget(Said.file(getFilesDir(), store.currentId())); return null;
             case "story": { Syno s = need(); IOException e = s.homeFault(); return s.story() + (e == null ? "" : ", дом: " + Errors.of(e).replaceAll("^cert:.*", "cert")); }
-            case "docs": app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
+            case "docs": if (a.getBoolean("on") && app().getBoolean("lock", false)) check(); app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
             case "offAdd": Offline.add(this, store.currentId(), a.getString("path")); askNotes(); Offline.inApp(getApplicationContext()); return Offline.json(this);
             case "offRemove": Offline.remove(this, store.currentId(), a.getString("path")); return Offline.json(this);
             case "offSync": Offline.inApp(getApplicationContext()); return Offline.json(this);
@@ -249,13 +249,13 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 runOnUiThread(new Runnable() { public void run() { try { startActivityForResult(i, SHOT); } catch (ActivityNotFoundException e) { emit("nocamera", "null"); } } }); return null;
             }
             case "scanPick": pick("pages"); return null;
-            case "scanDrop": new File(OpenProvider.scans(this), a.getString("id")).delete(); return null;
+            case "scanDrop": new File(OpenProvider.scans(this), new File(a.getString("id")).getName()).delete(); return null;
             case "scanSave": {
                 JSONArray l = a.getJSONArray("pages"); List<Scan.Page> pages = new ArrayList<Scan.Page>();
                 for (int i = 0; i < l.length(); i++) { Scan.Page p = new Scan.Page(); Bitmap b = flat(l.getJSONObject(i).getString("id"), l.getJSONObject(i).getJSONArray("corners"), l.getJSONObject(i).getString("mode"), 2200); p.w = b.getWidth(); p.h = b.getHeight(); p.jpeg = jpeg(b, "bw".equals(l.getJSONObject(i).getString("mode")) ? 60 : 78); b.recycle(); pages.add(p); }
                 File f = new File(new File(OpenProvider.out(this), String.valueOf(System.nanoTime())), Transfers.clean(a.getString("name"))); f.getParentFile().mkdirs();
                 OutputStream o = new BufferedOutputStream(new FileOutputStream(f)); try { Scan.pdf(pages, o); } finally { o.close(); }
-                for (int i = 0; i < l.length(); i++) new File(OpenProvider.scans(this), l.getJSONObject(i).getString("id")).delete();
+                for (int i = 0; i < l.length(); i++) new File(OpenProvider.scans(this), new File(l.getJSONObject(i).getString("id")).getName()).delete();
                 List<Integer> ids = new ArrayList<Integer>(); put(OpenProvider.uri(this, f), f.getName(), "", f.length(), System.currentTimeMillis(), "application/pdf", ids); return describe(ids);
             }
             case "watch": {
@@ -292,14 +292,14 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 Ssh old = ssh; ssh = null; if (old != null) old.close();
                 Syno s = need(); if (s.relayed()) throw new IOException("QUICK ssh"); String id = store.currentId(); JSONObject o = store.find(id); final Semaphore room = new Semaphore(8); ttyRoom = room;
                 String known = a.isNull("trust") ? o.optString("sshKey", null) : a.getString("trust"), pw = a.isNull("pass") ? store.password(id) : a.getString("pass");
-                if (pw == null) return new JSONObject().put("need", "pass");
+                Own key = store.ownKey(id); if (pw == null && key == null) return new JSONObject().put("need", "pass");
                 try {
-                    ssh = new Ssh(Ssh.pick(s.hosts(), a.getInt("port"), known), a.getInt("port"), o.getString("user"), pw, known, a.getInt("cols"), a.getInt("rows"), new Ssh.Out() {
+                    ssh = new Ssh(Ssh.pick(s.hosts(), a.getInt("port"), known), a.getInt("port"), o.getString("user"), pw, key, known, a.getInt("cols"), a.getInt("rows"), new Ssh.Out() {
                         public void text(String t) throws InterruptedException { room.tryAcquire(5, TimeUnit.SECONDS); emit("tty", JSONObject.quote(t)); } // waits until the page has drawn enough
                         public void closed(String why) { if (ttyRoom == room) emit("ttyEnd", JSONObject.quote(why)); }
                     });
                 } catch (Ssh.KeyError e) { return new JSONObject().put("need", e.changed ? "changed" : "key").put("fp", e.fp).put("type", e.type); }
-                catch (Ssh.AuthError e) { return new JSONObject().put("need", "pass").put("wrong", true); }
+                catch (Ssh.AuthError e) { return new JSONObject().put("need", "pass").put("wrong", pw != null); }
                 if (!a.isNull("trust")) store.set(id, "sshKey", a.getString("trust"));
                 return new JSONObject();
             }
@@ -710,7 +710,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
             if (p.equals("/pdf")) return res("image/jpeg", new FileInputStream(Pics.pdf(getApplicationContext(), need(), new File(getCacheDir(), "thumbs"), u.getQueryParameter("p"), u.getQueryParameter("t"), Long.parseLong(u.getQueryParameter("n")), "large".equals(u.getQueryParameter("s")))));
             if (p.equals("/phone")) return res("image/jpeg", new ByteArrayInputStream(Pics.phone(getApplicationContext(), Long.parseLong(u.getQueryParameter("id")), "1".equals(u.getQueryParameter("v")), "xl".equals(u.getQueryParameter("s")) ? 1920 : 384)));
             if (p.equals("/note")) { // a picture inside a note
-                File f = new File(new File(getCacheDir(), "thumbs"), "note" + Integer.toHexString((store.currentId() + u.getQuery()).hashCode()) + "_" + u.getQueryParameter("file").replaceAll("[^A-Za-z0-9]", ""));
+                File f = new File(new File(getCacheDir(), "thumbs"), "note_" + Thumbs.hash(store.currentId() + "|" + u.getQueryParameter("id") + "|" + u.getQueryParameter("file")));
                 if (!f.exists()) { f.getParentFile().mkdirs(); File t = File.createTempFile("note", null, getCacheDir()); boolean ok = false; try { OutputStream o = new FileOutputStream(t); try { need().noteFile(u.getQueryParameter("id"), u.getQueryParameter("file"), o, new Syno.Progress() { public void at(long d) throws IOException { if (d > 40000000L) throw new IOException("BIG"); } }); } finally { o.close(); } ok = t.renameTo(f); } finally { if (!ok) t.delete(); } }
                 return res("image/jpeg", new FileInputStream(f));
             }

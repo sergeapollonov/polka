@@ -47,6 +47,21 @@ final class Mirror {
         if (have != null) for (File f : have) if (!keep.contains(f.getName())) { r.gone++; wipe(f); forget(rel + "/" + f.getName()); }
     }
     private void forget(String key) { List<String> d = new ArrayList<String>(); for (Iterator<String> i = seen.keys(); i.hasNext(); ) { String k = i.next(); if (k.equals(key) || k.startsWith(key + "/")) d.add(k); } for (String k : d) seen.remove(k); }
+    interface Stop { boolean now(); }
+    /** Moves a copy with its index to another disk or folder: first all of it is written beside the new place, then it takes the name, then the old one goes. Returns whether it has moved. */
+    static boolean shift(File from, File to, Stop stop) throws IOException {
+        File t = new File(to.getPath() + ".mig"), i = new File(from.getPath() + ".json"), j = new File(to.getPath() + ".json"); wipe(t); if (to.exists()) return false;
+        if (to.getParentFile().getUsableSpace() < weigh(from) + 300000000L) return false;
+        try { clone(from, t, stop); if (i.isFile()) clone(i, j, stop); if (!t.renameTo(to)) throw new IOException("STORAGE"); } catch (IOException e) { wipe(t); j.delete(); if (e instanceof Syno.Halt) throw e; return false; }
+        wipe(from); i.delete(); return true;
+    }
+    private static long weigh(File f) { File[] l = f.listFiles(); if (l == null) return f.length(); long n = 0; for (File x : l) n += weigh(x); return n; }
+    private static void clone(File a, File b, Stop stop) throws IOException {
+        if (stop.now()) throw new Syno.Halt();
+        if (a.isDirectory()) { File[] l = a.listFiles(); if (l == null || !b.mkdirs()) throw new IOException("STORAGE"); for (File x : l) clone(x, new File(b, x.getName()), stop); return; }
+        InputStream in = new FileInputStream(a); try { OutputStream o = new FileOutputStream(b); try { byte[] x = new byte[262144]; int n; while ((n = in.read(x)) > 0) { if (stop.now()) throw new Syno.Halt(); o.write(x, 0, n); } } finally { o.close(); } } finally { in.close(); }
+        if (b.length() != a.length()) throw new IOException("STORAGE"); b.setLastModified(a.lastModified());
+    }
     static void wipe(File f) { File[] l = f.listFiles(); if (l != null) for (File x : l) wipe(x); f.delete(); }
     private void load() {
         seen = new JSONObject(); if (!index.isFile()) return;

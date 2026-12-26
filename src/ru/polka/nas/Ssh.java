@@ -18,16 +18,16 @@ final class Ssh {
 
     private final Session session; private final ChannelShell shell; private final OutputStream in; private volatile boolean closing;
 
-    private static final String[] KEYS = { "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521", "rsa-sha2-512,rsa-sha2-256,ssh-rsa", "ssh-ed25519" };
+    private static final String[] KEYS = { "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521", "rsa-sha2-512,rsa-sha2-256", "ssh-ed25519", "ssh-rsa" }; // the last one signs with SHA-1: only for a server that has nothing else
     static { JSch.setConfig("xdh", Curve.X.class.getName()); JSch.setConfig("ssh-ed25519", Curve.Ed.class.getName()); }
     /** A NAS has several keys, and the one accepted earlier may be of another kind than the one offered first: ask for the others before calling it changed. */
-    private static Session link(String host, int port, String user, String pass, String known) throws IOException {
+    private static Session link(String host, int port, String user, String pass, Own key, String known) throws IOException {
         KeyError odd = null; IOException bad = null; String all = KEYS[0] + "," + KEYS[1] + "," + KEYS[2];
-        for (int i = -1; i < KEYS.length; i++) try { return link(host, port, user, pass, known, i < 0 ? all : KEYS[i]); } catch (KeyError e) { if (odd == null) odd = e; if (known == null) break; } catch (IOException e) { String m = String.valueOf(e.getMessage()); if (m.startsWith("SSHBAD")) { if (bad == null) bad = e; } else if (odd == null && bad == null || !m.startsWith("SSHALG")) throw e; } // a kind of key this phone cannot check: another kind may do
+        for (int i = -1; i < KEYS.length; i++) try { return link(host, port, user, pass, key, known, i < 0 ? all : KEYS[i]); } catch (KeyError e) { if (odd == null) odd = e; if (known == null) break; } catch (IOException e) { String m = String.valueOf(e.getMessage()); if (i < 0 && m.startsWith("SSHALG server_host_key ")) { bad = e; i = KEYS.length - 2; } else if (m.startsWith("SSHBAD")) { if (bad == null) bad = e; } else if (odd == null && bad == null || !m.startsWith("SSHALG")) throw e; } // a kind of key this phone cannot check: another kind may do
         if (odd != null) throw odd; throw bad;
     }
     /** Signs in; the server key is checked before the password is sent. */
-    private static Session link(String host, int port, String user, final String pass, final String known, String keys) throws IOException {
+    private static Session link(String host, int port, String user, final String pass, Own key, final String known, String keys) throws IOException {
         final String[] seen = { null, "" }; JSch j = new JSch(); Session s = null; final boolean[] late = { false }; Thread dog = null;
         j.setHostKeyRepository(new HostKeyRepository() {
             public int check(String h, byte[] key) { seen[0] = fingerprint(key); seen[1] = kind(key); return seen[0].equals(known) ? OK : known == null ? NOT_INCLUDED : CHANGED; }
@@ -41,11 +41,11 @@ final class Ssh {
         try {
             s = j.getSession(user, host, port); Properties p = new Properties();
             p.put("StrictHostKeyChecking", "yes"); p.put("prefer_known_host_key_types", "no"); p.put("server_host_key", keys);
-            p.put("PreferredAuthentications", "password,keyboard-interactive");
+            p.put("PreferredAuthentications", key == null ? "password,keyboard-interactive" : pass == null ? "publickey" : "publickey,password,keyboard-interactive"); if (key != null) { j.addIdentity(key, null); p.put("PubkeyAcceptedAlgorithms", Own.KIND); }
             p.put("kex", "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"); p.put("CheckKexes", ""); p.put("CheckSignatures", ""); p.put("CheckCiphers", "");
             String c = "aes256-ctr,aes192-ctr,aes128-ctr,aes256-gcm@openssh.com,aes128-gcm@openssh.com", m = "hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com,hmac-sha2-256,hmac-sha2-512";
             p.put("cipher.s2c", c); p.put("cipher.c2s", c); p.put("mac.s2c", m); p.put("mac.c2s", m);
-            s.setConfig(p); s.setPassword(pass); s.setUserInfo(new Answer(pass)); s.setServerAliveInterval(30000); dog = guard(s, late); s.connect(10000); if (late[0]) throw new SocketTimeoutException(); return s;
+            s.setConfig(p); if (pass != null) s.setPassword(pass); s.setUserInfo(new Answer(pass)); s.setServerAliveInterval(30000); dog = guard(s, late); s.connect(10000); if (late[0]) throw new SocketTimeoutException(); return s;
         } catch (JSchException e) { if (s != null) s.disconnect(); if (late[0]) throw new SocketTimeoutException(); throw why(e, known, seen); }
         catch (RuntimeException e) { if (s != null) s.disconnect(); throw odd(e, null); } catch (LinkageError e) { if (s != null) s.disconnect(); throw odd(e, null); } finally { if (dog != null) dog.interrupt(); }
     }
@@ -73,7 +73,7 @@ final class Ssh {
     /** The address behind which the known NAS is. From home the outside name often leads to the router, which may have an SSH of its own: a key it does not share with the NAS. No name or password is sent. */
     static String pick(List<String> hosts, int port, String known) throws IOException {
         if (known == null || known.length() == 0 || hosts.size() < 2) return reach(hosts, port); String g = good; if (g.startsWith(known + " ") && hosts.contains(g.substring(known.length() + 1))) { List<String> l = new ArrayList<String>(hosts); l.remove(g.substring(known.length() + 1)); l.add(0, g.substring(known.length() + 1)); hosts = l; }
-        List<String> l = open(hosts, port, false); if (l.size() > 1) for (String h : l) for (String k : KEYS) try { link(h, port, "polka", "", null, k).disconnect(); } catch (KeyError e) { if (e.fp.equals(known)) { good = known + " " + h; return h; } } catch (IOException e) { /* this kind of key is not there */ }
+        List<String> l = open(hosts, port, false); if (l.size() > 1) for (String h : l) for (String k : KEYS) try { link(h, port, "polka", "", null, null, k).disconnect(); } catch (KeyError e) { if (e.fp.equals(known)) { good = known + " " + h; return h; } } catch (IOException e) { /* this kind of key is not there */ }
         return l.get(0);
     }
     private static List<String> open(List<String> hosts, final int port, boolean first) throws IOException { List<String> r = new ArrayList<String>();
@@ -84,14 +84,16 @@ final class Ssh {
     }
     /** Goes as far as the key of the server, without a name or a password: enough to tell whether the terminal can work. */
     static String probe(String host, int port) throws IOException {
-        try { link(host, port, "polka", "", null).disconnect(); return ""; } catch (KeyError e) { return e.type; }
+        try { link(host, port, "polka", "", null, null).disconnect(); return ""; } catch (KeyError e) { return e.type; }
     }
     static final class Result { int code = -1; String out = ""; boolean cut; }
-    /** One command without a terminal. When it uses sudo, all of it runs as root: sudo takes the password from its input, and the command itself gets an empty input, so the password can never end up in a file. */
-    static Result run(String host, int port, String user, String pass, String known, String cmd, int seconds) throws IOException {
-        Session s = link(host, port, user, pass, known);
+    /** Commands saved before there was a switch for it, and those of Polka itself: the word sudo where a command may stand. */
+    static boolean asks(String cmd) { return cmd.matches("(?s).*(^|[\\s;&|(])sudo\\s.*"); }
+    /** One command without a terminal. With root, all of it runs as root: sudo takes the password from its input, and the command itself gets an empty input, so the password can never end up in a file. */
+    static Result run(String host, int port, String user, String pass, Own key, String known, String cmd, boolean root, int seconds) throws IOException {
+        if (root && pass == null) throw new AuthError(); Session s = link(host, port, user, pass, key, known);
         try {
-            ChannelExec c = (ChannelExec) s.openChannel("exec"); boolean root = cmd.matches("(?s).*(^|[\\s;&|(])sudo\\s.*");
+            ChannelExec c = (ChannelExec) s.openChannel("exec");
             c.setCommand((root ? "sudo -S -p '' -- /bin/sh -c " + quote("exec </dev/null\n" + cmd) : cmd + "\n") + " 2>&1"); InputStream in = c.getInputStream(); OutputStream o = c.getOutputStream(); c.connect(10000);
             if (root) o.write((pass + "\n").getBytes("UTF-8")); o.close(); Result r = new Result(); ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] x = new byte[8192]; long end = System.currentTimeMillis() + seconds * 1000L;
             for (;;) { while (in.available() > 0) { int n = in.read(x); if (n <= 0) break; if (b.size() < 200000) b.write(x, 0, n); else r.cut = true; } if (c.isClosed() && in.available() == 0) break; if (System.currentTimeMillis() > end) { r.code = -2; break; } try { Thread.sleep(60); } catch (InterruptedException e) { throw new InterruptedIOException(); } }
@@ -100,8 +102,8 @@ final class Ssh {
     }
     static String quote(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 
-    Ssh(String host, int port, String user, final String pass, final String known, int cols, int rows, final Out out) throws IOException {
-        Session s = link(host, port, user, pass, known); ChannelShell c; InputStream from; OutputStream to;
+    Ssh(String host, int port, String user, final String pass, Own key, final String known, int cols, int rows, final Out out) throws IOException {
+        Session s = link(host, port, user, pass, key, known); ChannelShell c; InputStream from; OutputStream to;
         try {
             c = (ChannelShell) s.openChannel("shell");
             c.setPtyType("xterm-256color", cols, rows, 0, 0); c.setEnv("LANG", "en_US.UTF-8");
@@ -141,10 +143,10 @@ final class Ssh {
         Answer(String p) { pass = p; }
         public String getPassphrase() { return null; }
         public String getPassword() { return asked++ == 0 ? pass : null; }
-        public boolean promptPassword(String m) { return asked == 0; }
+        public boolean promptPassword(String m) { return pass != null && asked == 0; }
         public boolean promptPassphrase(String m) { return false; }
         public boolean promptYesNo(String m) { return false; }
         public void showMessage(String m) { }
-        public String[] promptKeyboardInteractive(String d, String n, String i, String[] prompt, boolean[] echo) { return prompt.length == 0 ? new String[0] : prompt.length == 1 && !echo[0] && asked++ < 2 ? new String[] { pass } : null; }
+        public String[] promptKeyboardInteractive(String d, String n, String i, String[] prompt, boolean[] echo) { return prompt.length == 0 ? new String[0] : pass != null && prompt.length == 1 && !echo[0] && asked++ < 2 ? new String[] { pass } : null; }
     }
 }

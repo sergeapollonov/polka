@@ -21,10 +21,10 @@ public class OpenProvider extends ContentProvider {
         long now = System.currentTimeMillis(); for (File r : new File[] { root(c), out(c) }) { File[] l = r.listFiles(); if (l != null) for (File d : l) if (now - d.lastModified() > (r.equals(root(c)) ? 1 : 14) * 86400000L && !Transfers.needs("/" + d.getName() + "/")) Mirror.wipe(d); }
         File[] l = scans(c).listFiles(); if (l != null) for (File f : l) if (now - f.lastModified() > 3 * 86400000L) f.delete();
     }
-    private static File root(Context c, String kind) { return "open".equals(kind) ? root(c) : "scan".equals(kind) ? scans(c) : "out".equals(kind) ? out(c) : "offline".equals(kind) ? Offline.root(c) : "edit".equals(kind) ? Edits.root(c) : null; }
+    private static File root(Context c, String kind) { return "open".equals(kind) ? root(c) : "scan".equals(kind) ? scans(c) : "out".equals(kind) ? out(c) : "offline".equals(kind) ? Offline.root(c) : "offold".equals(kind) ? Offline.old(c) : "edit".equals(kind) ? Edits.root(c) : null; }
     static Uri uri(Context c, File f) {
-        for (String k : new String[] { "open", "scan", "out", "offline", "edit" }) {
-            String r = root(c, k).getPath() + File.separator;
+        for (String k : new String[] { "open", "scan", "out", "offline", "offold", "edit" }) {
+            if (root(c, k) == null) continue; String r = root(c, k).getPath() + File.separator;
             if (f.getPath().startsWith(r)) return new Uri.Builder().scheme("content").authority("ru.polka.nas.open").appendPath(k).appendEncodedPath(Uri.encode(f.getPath().substring(r.length()), "/")).build();
         }
         throw new IllegalArgumentException();

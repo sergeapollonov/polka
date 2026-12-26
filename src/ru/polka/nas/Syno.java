@@ -180,6 +180,7 @@ public class Syno {
     private volatile IOException homeBad;
     /** Why the home address was of no use the last time. */
     public IOException homeFault() { return homeBad; }
+    String homeAt() { return home; }
     public boolean atHome() { return home != null && route.equals(home); }
     /** Looks whether the home address answers and is the same NAS. Nothing secret is sent before that is known. */
     public void checkHome() throws IOException {

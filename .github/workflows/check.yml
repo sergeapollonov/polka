@@ -1,0 +1,30 @@
+# Builds the app and runs the tests on every change. No secrets and no rights here: the APK is signed with a throwaway key and does not install over the official one.
+name: check
+on: [push, pull_request]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Get the sources
+        run: git init -q . && git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA" && git checkout -q FETCH_HEAD
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq openjdk-21-jdk aapt apksigner zipalign dalvik-exchange libandroid-23-java android-framework-res openssh-server
+          pip install --break-system-packages -q playwright pillow
+          python3 -m playwright install --with-deps chromium
+      - name: Build
+        run: |
+          export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 PATH=/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH
+          sh build.sh && sha256sum out/*.apk
+      - name: Network tests
+        run: |
+          export PATH=/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH
+          for t in net camnet; do sudo env "PATH=$PATH" python3 test/run_$t.py > /tmp/$t.txt 2>&1 || true; echo "$t: $(grep -c '^PASS' /tmp/$t.txt) ok"; grep -A3 '^FAIL' /tmp/$t.txt && bad=1; [ "$(grep -c '^PASS' /tmp/$t.txt)" -gt 100 ] || { tail -40 /tmp/$t.txt; bad=1; }; done; [ -z "$bad" ]
+      - name: Page tests
+        run: |
+          mkdir -p /tmp/s
+          for g in "login share key dav" "queue news link leave" "wid qbit photo audit" "cam peek"; do sh test/all.sh $g; done | tee /tmp/pages.txt
+          ! grep -E '^FAIL|: 0 ok' /tmp/pages.txt

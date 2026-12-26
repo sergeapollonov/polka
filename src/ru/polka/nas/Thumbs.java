@@ -28,11 +28,13 @@ final class Thumbs {
         } finally { gate.release(); }
         throw last;
     }
-    static File file(Syno nas, File dir, String space, String size, String key, String id) throws IOException {
+    static File file(Syno nas, File dir, String space, String size, String key, String id) throws IOException { return new File(dir, hash(nas.base + "|" + space + "|" + size + "|" + key + "|" + id)); }
+    /** A name for a file of the cache; nothing depends on its secrecy. */
+    static String hash(String s) throws IOException {
         try {
-            byte[] h = MessageDigest.getInstance("SHA-1").digest((nas.base + "|" + space + "|" + size + "|" + key + "|" + id).getBytes("UTF-8"));
+            byte[] h = MessageDigest.getInstance("SHA-1").digest(s.getBytes("UTF-8"));
             StringBuilder n = new StringBuilder(); for (byte b : h) n.append(String.format(Locale.ROOT, "%02x", b & 255));
-            return new File(dir, n.toString());
+            return n.toString();
         } catch (NoSuchAlgorithmException e) { throw new IOException(e); }
     }
     private static void fetch(Syno nas, File f, String space, String size, String key, String id, boolean quoted) throws IOException {

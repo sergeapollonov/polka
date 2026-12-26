@@ -8,7 +8,10 @@ import java.util.concurrent.*;
 
 /** Lets a video player read a NAS file piece by piece: a loopback-only HTTP relay with unguessable addresses. */
 final class Stream {
-    static final class Entry { Syno api; String name, method = "download"; int ver; Map<String, String> params; String mime; File file; }
+    static final class Entry { Syno api; String name, method = "download"; int ver; Map<String, String> params; String mime; File file; volatile long at; }
+    static int MOST = 64; // of the addresses given out; those not used for the longest time go first
+    private static final ExecutorService crew = new ThreadPoolExecutor(0, 48, 20, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() { public Thread newThread(Runnable r) { Thread t = new Thread(r, "stream"); t.setDaemon(true); return t; } });
+    private static void hand(final Socket k, final Map<String, Entry> m) { try { crew.execute(new Runnable() { public void run() { serve(k, m); } }); } catch (RejectedExecutionException e) { try { k.close(); } catch (IOException x) { } } }
     private static final Map<String, Entry> entries = new ConcurrentHashMap<String, Entry>();
     private static ServerSocket server;
 
@@ -19,12 +22,13 @@ final class Stream {
             server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
             final ServerSocket s = server;
             Thread t = new Thread() { public void run() {
-                try { for (;;) { final Socket k = s.accept(); new Thread() { public void run() { serve(k, entries); } }.start(); } } catch (IOException x) { }
+                try { for (;;) { hand(s.accept(), entries); } } catch (IOException x) { }
             } };
             t.setDaemon(true); t.start();
         }
         byte[] b = new byte[16]; new SecureRandom().nextBytes(b);
         StringBuilder id = new StringBuilder(); for (byte x : b) id.append(String.format(Locale.ROOT, "%02x", x & 255));
+        e.at = System.currentTimeMillis(); while (entries.size() >= MOST) { String old = null; for (Map.Entry<String, Entry> x : entries.entrySet()) if (!x.getKey().equals(peek) && (old == null || x.getValue().at < entries.get(old).at)) old = x.getKey(); if (old == null) break; entries.remove(old); }
         entries.put(id.toString(), e);
         return "http://127.0.0.1:" + server.getLocalPort() + "/" + id + "/" + Syno.enc(file).replace("+", "%20");
     }
@@ -32,6 +36,11 @@ final class Stream {
     private static String peek;
     static synchronized String peek(Entry e, String file) throws IOException { unpeek(); String u = add(e, file); peek = u.split("/")[3]; return u; }
     static synchronized void unpeek() { if (peek != null) entries.remove(peek); peek = null; }
+    /** The person has left this NAS: nothing of it is served any more, neither here nor to a TV. */
+    static synchronized void drop(Syno api) {
+        for (Iterator<Map.Entry<String, Entry>> i = entries.entrySet().iterator(); i.hasNext(); ) { Map.Entry<String, Entry> x = i.next(); if (x.getValue().api == api) { if (x.getKey().equals(peek)) peek = null; i.remove(); } } if (entries.isEmpty()) seen = 0;
+        boolean any = false; for (Iterator<Map.Entry<String, Entry>> i = open.entrySet().iterator(); i.hasNext(); ) { Map.Entry<String, Entry> x = i.next(); if (x.getValue().api == api) { order.remove(x.getKey()); i.remove(); any = true; } } if (any && open.isEmpty()) unshare();
+    }
     /** Whether the page asks for something that this relay serves. */
     static synchronized boolean ours(String url) { return server != null && url.startsWith("http://127.0.0.1:" + server.getLocalPort() + "/"); }
     // ---- for a TV: a second door on the home network, opened only while something is shown and only to that TV
@@ -39,7 +48,7 @@ final class Stream {
     private static final Map<String, Entry> open = new ConcurrentHashMap<String, Entry>(); private static final Deque<String> order = new ArrayDeque<String>(); private static ServerSocket lan; private static InetAddress guest; private static volatile long used;
     static synchronized String share(Entry e, String file, InetAddress me, InetAddress tv) throws IOException {
         if (lan == null || lan.isClosed() || !lan.getInetAddress().equals(me)) { unshare(); lan = new ServerSocket(0, 16, me); final ServerSocket s = lan;
-            Thread t = new Thread() { public void run() { try { for (;;) { final Socket k = s.accept(); if (!k.getInetAddress().equals(guest)) { k.close(); continue; } new Thread() { public void run() { serve(k, open); } }.start(); } } catch (IOException x) { } } }; t.setDaemon(true); t.start(); }
+            Thread t = new Thread() { public void run() { try { for (;;) { final Socket k = s.accept(); if (!k.getInetAddress().equals(guest)) { k.close(); continue; } hand(k, open); } } catch (IOException x) { } } }; t.setDaemon(true); t.start(); }
         guest = tv; used = System.currentTimeMillis(); byte[] b = new byte[16]; new SecureRandom().nextBytes(b); StringBuilder id = new StringBuilder(); for (byte x : b) id.append(String.format(Locale.ROOT, "%02x", x & 255)); open.put(id.toString(), e); order.add(id.toString()); while (order.size() > 4) open.remove(order.remove());
         return "http://" + me.getHostAddress() + ":" + lan.getLocalPort() + "/" + id + "/" + Syno.enc(file).replace("+", "%20");
     }
@@ -59,7 +68,7 @@ final class Stream {
             String[] path = q.length > 1 ? q[1].split("/") : new String[0];
             Entry e = path.length > 1 ? entries.get(path[1]) : null;
             if (e == null || !(q[0].equals("GET") || q[0].equals("HEAD"))) { out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes()); return; }
-            if (entries == open) used = System.currentTimeMillis();
+            e.at = System.currentTimeMillis(); if (entries == open) used = e.at;
             if (e.file != null) { long z = e.file.length(), from = 0, to = z - 1; boolean cut = false; java.util.regex.Matcher m = java.util.regex.Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(range == null ? "" : range); if (m.matches() && Long.parseLong(m.group(1)) < z) { from = Long.parseLong(m.group(1)); if (m.group(2).length() > 0) to = Math.min(to, Long.parseLong(m.group(2))); cut = true; }
                 out.write(((cut ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + from + "-" + to + "/" + z : "HTTP/1.1 200 OK") + "\r\nContent-Type: " + e.mime + "\r\nContent-Length: " + (to - from + 1) + "\r\nAccept-Ranges: bytes\r\ntransferMode.dlna.org: Interactive\r\nConnection: close\r\n\r\n").getBytes("ISO-8859-1")); if (q[0].equals("HEAD")) return;
                 RandomAccessFile f = new RandomAccessFile(e.file, "r"); try { f.seek(from); byte[] b = new byte[65536]; long left = to - from + 1; int n; while (left > 0 && (n = f.read(b, 0, (int) Math.min(b.length, left))) > 0) { out.write(b, 0, n); left -= n; } } finally { f.close(); } out.flush(); return; }
@@ -77,7 +86,7 @@ final class Stream {
             byte[] b = new byte[65536]; InputStream src = c.getInputStream();
             for (int tries = 0; ; ) { // when the phone changes networks, the film goes on from the same byte
                 int n; try { n = src.read(b); } catch (IOException x) { n = -1; }
-                if (n > 0) { out.write(b, 0, n); if (entries == open) used = System.currentTimeMillis(); else if (seen > 0) seen = System.currentTimeMillis(); at += n; left -= n; tries = 0; continue; }
+                if (n > 0) { out.write(b, 0, n); e.at = System.currentTimeMillis(); if (entries == open) used = System.currentTimeMillis(); else if (seen > 0) seen = System.currentTimeMillis(); at += n; left -= n; tries = 0; continue; }
                 if (len == null || left <= 0) break;
                 for (;;) { c.disconnect(); if (++tries > 6) return; try { Thread.sleep(tries * 700L); } catch (InterruptedException x) { return; }
                     try { c = e.api.open(e.name, e.ver, e.method, e.params, "bytes=" + at + "-" + (at + left - 1)); if (c.getResponseCode() != 206) return; src = c.getInputStream(); break; } catch (Syno.ApiError x) { return; } catch (IOException x) { } }

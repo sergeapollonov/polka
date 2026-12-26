@@ -53,9 +53,9 @@ final class Store {
     void quick(String id, String qc) throws JSONException { synchronized (LOCK) { JSONObject o = find(id); if (o == null) return; o.remove("qc"); if (qc != null) o.put("qc", qc); put(o, false); } }
     /** qBittorrent of this NAS; its password is sealed like the one of DSM. */
     private static final Map<String, Qbit> bits = new ConcurrentHashMap<String, Qbit>();
-    void qbit(String id, String url, String user, String pass, String pin) throws Exception { Qbit q = null; JSONObject b = null; if (url != null) { q = new Qbit(url, user, pass, pin); q.version(); b = new JSONObject().put("url", url).put("user", user).put("pass", seal(pass)); if (pin != null) b.put("pin", pin); }
+    void qbit(String id, String url, String user, String pass, String pin) throws Exception { Qbit q = null; JSONObject b = null; if (url != null) { q = new Qbit(url, user, pass, pin); q.nas = live.get(id); q.version(); b = new JSONObject().put("url", url).put("user", user).put("pass", seal(pass)); if (pin != null) b.put("pin", pin); }
         synchronized (LOCK) { JSONObject o = find(id); if (o == null) return; if (b == null) { o.remove("qb"); bits.remove(id); } else { o.put("qb", b); bits.put(id, q); } put(o, false); } }
-    Qbit qbit(String id) throws IOException { synchronized (LOCK) { Qbit q = bits.get(id); if (q != null) return q; JSONObject o = find(id), b = o == null ? null : o.optJSONObject("qb"); String pw = b == null ? null : unseal(b.optString("pass")); if (pw == null) throw new IOException("QB unset"); q = new Qbit(b.optString("url"), b.optString("user"), pw, b.has("pin") ? b.optString("pin") : null); bits.put(id, q); return q; } }
+    Qbit qbit(String id) throws IOException { synchronized (LOCK) { Qbit q = bits.get(id); if (q != null) { q.nas = live.get(id); return q; } JSONObject o = find(id), b = o == null ? null : o.optJSONObject("qb"); String pw = b == null ? null : unseal(b.optString("pass")); if (pw == null) throw new IOException("QB unset"); q = new Qbit(b.optString("url"), b.optString("user"), pw, b.has("pin") ? b.optString("pin") : null); q.nas = live.get(id); bits.put(id, q); return q; } }
     String password(String id) { JSONObject o = find(id); return o == null || !o.has("pass") ? null : unseal(o.optString("pass")); }
     void remove(String id) throws JSONException {
         put(new JSONObject().put("id", id), true); live.remove(id); bits.remove(id);
@@ -85,7 +85,7 @@ final class Store {
         return id;
     }
     /** An address and an account stay in the list, the password goes away. */
-    Syno forget(String id) throws JSONException { synchronized (LOCK) { JSONObject o = find(id); if (o != null) { o.remove("pass"); o.remove("device"); o.remove("qb"); put(o, false); } bits.remove(id); return live.remove(id); } }
+    Syno forget(String id) throws JSONException { dropKey(id); synchronized (LOCK) { JSONObject o = find(id); if (o != null) { o.remove("pass"); o.remove("device"); o.remove("qb"); put(o, false); } bits.remove(id); return live.remove(id); } }
 
     Syno syno(String id) throws IOException { synchronized (LOCK) {
         Syno s = live.get(id); if (s != null) return s;
@@ -111,6 +111,16 @@ final class Store {
         System.arraycopy(iv, 0, o, 0, 12); System.arraycopy(d, 0, o, 12, d.length);
         return Base64.encodeToString(o, Base64.NO_WRAP);
     }
+    // ---- the key for SSH: one per NAS, made in the keystore and never leaving it
+    private static KeyStore vault() throws Exception { KeyStore k = KeyStore.getInstance("AndroidKeyStore"); k.load(null); return k; }
+    synchronized Own key(String id, boolean make) throws Exception {
+        String at = "ssh-" + id; KeyStore k = vault();
+        if (!k.containsAlias(at)) { if (!make) return null; java.security.KeyPairGenerator g = java.security.KeyPairGenerator.getInstance("EC", "AndroidKeyStore"); g.initialize(new KeyGenParameterSpec.Builder(at, KeyProperties.PURPOSE_SIGN).setAlgorithmParameterSpec(new java.security.spec.ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build()); g.generateKeyPair(); k = vault(); }
+        return new Own((java.security.PrivateKey) k.getKey(at, null), k.getCertificate(at).getPublicKey());
+    }
+    /** The key, if the NAS has let the phone in with it before. */
+    Own ownKey(String id) { JSONObject o = find(id); if (o == null || !o.optBoolean("sshOwn")) return null; try { return key(id, false); } catch (Exception e) { return null; } }
+    void dropKey(String id) { try { set(id, "sshOwn", false); } catch (JSONException e) { } try { vault().deleteEntry("ssh-" + id); } catch (Exception e) { } }
     private static synchronized SecretKey key() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
         SecretKey k = (SecretKey) ks.getKey(ALIAS, null);
