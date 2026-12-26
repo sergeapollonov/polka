@@ -1,0 +1,57 @@
+import subprocess,sys,os; sys.path.insert(0,'test'); import mock_dsm as M, mock_arc as K
+subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k.pem -out /tmp/c.pem -days 9 -subj /CN=synology 2>/dev/null; cat /tmp/k.pem /tmp/c.pem > /tmp/kc.pem",shell=True,check=True)
+subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k2.pem -out /tmp/c2.pem -days 9 -subj /CN=x 2>/dev/null; cat /tmp/k2.pem /tmp/c2.pem > /tmp/kc2.pem; openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/k3.pem -out /tmp/c3.pem -days 9 -subj /CN=nas.example -addext subjectAltName=DNS:nas.example 2>/dev/null; cat /tmp/k3.pem /tmp/c3.pem > /tmp/kc3.pem; rm -f /tmp/ts.p12; keytool -importcert -noprompt -alias a -file /tmp/c3.pem -keystore /tmp/ts.p12 -storepass changeit 2>/dev/null",shell=True,check=True)
+M.serve(5901,'/tmp/kc.pem'); M.center(5908); K.hub(5910); K.tele(5912,5911); M.serve(5907,'/tmp/kc.pem').tunnel=True; M.serve(5900); M.serve(5903,'/tmp/kc2.pem'); M.serve(5904,'/tmp/kc3.pem'); lan=M.serve(5905); lan.RequestHandlerClass=type('One',(M.H,),{'protocol_version':'HTTP/1.0'}) # no kept-alive connections survive the shutdown
+import http.server,threading
+class Stop(http.server.BaseHTTPRequestHandler):
+    def log_message(s,*a): pass
+    def do_GET(s): lan.shutdown(); lan.server_close(); s.send_response(200); s.send_header('Content-Length','1'); s.end_headers(); s.wfile.write(b'1')
+class Mode(http.server.BaseHTTPRequestHandler):
+    def log_message(s,*a): pass
+    def do_GET(s):
+        if s.path.startswith('/slice'):
+            import json; from urllib.parse import parse_qsl; q=dict(parse_qsl(s.path.split('?')[1]))
+            for k in q: M.SLICE[k]=M.SLICE['n']+int(q[k]) if k in('cut','mute') else 0 if k=='got' else q[k]
+            b=json.dumps({k:M.SLICE[k] for k in('n','got')}).encode(); s.send_response(200); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b); return
+        if s.path in('/logins','/expire','/down','/up'):
+            import json
+            if s.path=='/expire': M.SID['ok']=None
+            if s.path in('/down','/up'): M.ASLEEP[0]=s.path=='/down'
+            b=json.dumps({'at':list(M.LOGINS)}).encode(); M.LOGINS.clear(); s.send_response(200); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b); return
+        if s.path=='/moved': M.SID['moved']=M.SID['ok']
+        elif s.path=='/relay': M.QC['mode']='relay'
+        else: M.PING[0]='9999'
+        s.send_response(200); s.send_header('Content-Length','0'); s.end_headers()
+threading.Thread(target=http.server.HTTPServer(('127.0.0.1',5909),Mode).serve_forever,daemon=True).start()
+threading.Thread(target=http.server.HTTPServer(('127.0.0.1',5906),Stop).serve_forever,daemon=True).start()
+j="/usr/share/java/json-android.jar:lib/jsch.jar"
+# a real sshd for the terminal; it needs root and a throwaway user
+subprocess.run("id polkatest >/dev/null 2>&1 || useradd -m -s /bin/bash polkatest; echo 'polkatest:Pa ss-1' | chpasswd; mkdir -p /run/sshd; ssh-keygen -A >/dev/null; /usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -o PasswordAuthentication=yes -o UsePAM=no -o PidFile=/tmp/sshd.pid",shell=True,check=True)
+MODES={2301:"KexAlgorithms=curve25519-sha256 -o Ciphers=aes256-gcm@openssh.com -o HostKeyAlgorithms=ssh-ed25519",2302:"KexAlgorithms=curve25519-sha256@libssh.org -o Ciphers=aes256-ctr -o MACs=hmac-sha2-512-etm@openssh.com -o HostKeyAlgorithms=rsa-sha2-512",2303:"KexAlgorithms=diffie-hellman-group14-sha256 -o Ciphers=aes128-ctr -o MACs=hmac-sha2-256 -o HostKeyAlgorithms=ssh-rsa",2304:"KexAlgorithms=sntrup761x25519-sha512@openssh.com",2305:"KexAlgorithms=diffie-hellman-group16-sha512 -o HostKeyAlgorithms=ecdsa-sha2-nistp256,ssh-ed25519 -o KbdInteractiveAuthentication=yes"}
+for p_,o_ in MODES.items(): subprocess.run(f"/usr/sbin/sshd -p {p_} -o ListenAddress=127.0.0.1 -o PasswordAuthentication=yes -o UsePAM=no -o PidFile=/tmp/sshd{p_}.pid -o {o_}",shell=True,check=True)
+import socket
+drop=socket.socket(); drop.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); drop.bind(('127.0.0.1',2306)); drop.listen(5)
+def hang():
+    while True: drop.accept()[0].close()
+threading.Thread(target=hang,daemon=True).start()
+FP=subprocess.run("ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub",shell=True,capture_output=True,text=True).stdout.split()[1]; r=lambda c:subprocess.run(c,shell=True,capture_output=True,text=True)
+x=r(f"rm -rf /tmp/tc; mkdir -p /tmp/tc && javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/tc src/ru/polka/nas/Syno.java src/ru/polka/nas/Errors.java src/ru/polka/nas/Stream.java src/ru/polka/nas/Lan.java src/ru/polka/nas/Thumbs.java src/ru/polka/nas/Ssh.java src/ru/polka/nas/Curve.java src/ru/polka/nas/Health.java src/ru/polka/nas/RangeReader.java src/ru/polka/nas/Mirror.java src/ru/polka/nas/Scan.java src/ru/polka/nas/Twin.java src/ru/polka/nas/Quick.java src/ru/polka/nas/Copies.java src/ru/polka/nas/Text.java src/ru/polka/nas/Tiles.java src/ru/polka/nas/Arc.java src/ru/polka/nas/Guard.java src/ru/polka/nas/Past.java src/ru/polka/nas/Pair.java src/ru/polka/nas/NasSide.java src/ru/polka/nas/Dlna.java src/ru/polka/nas/Slices.java src/ru/polka/nas/Throttle.java test/ru/polka/nas/ResumeTest.java test/ru/polka/nas/LinkTest.java test/ru/polka/nas/PlusTest.java test/ru/polka/nas/SynoTest.java test/ru/polka/nas/AuditTest.java test/ru/polka/nas/SshTest.java"); print("\n".join(l for l in (x.stderr+x.stdout).splitlines() if 'Picked' not in l))
+x=r(f"JAVA_TOOL_OPTIONS= java -Djava.awt.headless=true -Djavax.net.ssl.trustStore=/tmp/ts.p12 -Djavax.net.ssl.trustStorePassword=changeit -Dhttp.nonProxyHosts=127.0.0.1 -cp {j}:/tmp/tc ru.polka.nas.SynoTest https://127.0.0.1:5901 http://127.0.0.1:5900 {FP}"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if 'Picked' not in l))
+
+FR,FE=[subprocess.run(f"ssh-keygen -lf /etc/ssh/ssh_host_{k}_key.pub",shell=True,capture_output=True,text=True).stdout.split()[1] for k in ("rsa","ed25519")]
+x=r(f"JAVA_TOOL_OPTIONS= java -Dhttp.nonProxyHosts='127.0.0.1|localhost' -cp {j}:/tmp/tc ru.polka.nas.SshTest {FP} {FR} {FE} http://127.0.0.1:5900"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if 'Picked' not in l))
+x=r(f"JAVA_TOOL_OPTIONS= java -Dhttp.nonProxyHosts='127.0.0.1|localhost' -cp {j}:/tmp/tc ru.polka.nas.AuditTest"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if 'Picked' not in l))
+print("PASS" if [u for u in M.UP if u[0].startswith("IMG_7")]==[("IMG_7.jpg",100),("IMG_7_1.jpg",200)] else "FAIL","both pictures with one name are on the NAS",M.UP[-3:])
+print("PASS" if len(M.TORR)==1 and M.TORR[0][0]=="file" and len(M.TORR[0][1])==40000 and M.FILESIN[0][0]["ref"]=="REF=" and M.FILESIN[0][1][0]==M.FILESIN[0][0]["name"] else "FAIL","files arrive whole under the right names")
+C=getattr(M,"CERTIN",{}); print("PASS" if (C.get("key"),C.get("cert"),C.get("id"),C.get("as_default"))==(b"KEY",b"CERT",b"aa",b"true") and C.get("desc","").decode()=="Мой" and "inter_cert" not in C else "FAIL","certificate parts arrive intact")
+subprocess.run("echo 'polkatest ALL=(ALL) ALL' > /etc/sudoers.d/polkatest; chmod 440 /etc/sudoers.d/polkatest",shell=True); K.TV["err"]=1
+x=r(f"JAVA_TOOL_OPTIONS= java -Dhttp.nonProxyHosts='127.0.0.1|localhost' -cp {j}:/tmp/tc ru.polka.nas.PlusTest https://127.0.0.1:5901 http://127.0.0.1:5910 {FP} {'/tmp/arc/c.zip' if os.path.exists('/tmp/arc/c.zip') else ''}"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if 'Picked' not in l))
+t=K.TV["got"]; print("PASS" if [a for a,_ in t]==["SetAVTransportURI","Play"] and t[0][1][1:]==(206,b"2345","image/jpeg",'Дача <1> & "лето"') else "FAIL","the TV got the picture, a piece of it and the title",t); os.remove('/etc/sudoers.d/polkatest')
+subprocess.run("kill $(cat /tmp/sshd.pid /tmp/sshd23*.pid)",shell=True)
+x=r(f"JAVA_TOOL_OPTIONS= java -Dhttp.nonProxyHosts='127.0.0.1|localhost' -cp {j}:/tmp/tc ru.polka.nas.ResumeTest http://127.0.0.1:5900 http://127.0.0.1:5909"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if 'Picked' not in l))
+x=r(f"JAVA_TOOL_OPTIONS= java -Dhttp.nonProxyHosts='127.0.0.1|localhost' -cp {j}:/tmp/tc ru.polka.nas.LinkTest http://127.0.0.1:5909"); print(x.stdout,"\n".join(l for l in x.stderr.splitlines() if 'Picked' not in l))
+x=r("mkdir -p /tmp/ta && javac -encoding UTF-8 -d /tmp/ta src/ru/polka/nas/Tally.java test/ru/polka/nas/TallyTest.java && JAVA_TOOL_OPTIONS= java -Dstdout.encoding=UTF-8 -Dfile.encoding=UTF-8 -cp /tmp/ta ru.polka.nas.TallyTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+x=r("javac -encoding UTF-8 -d /tmp/ta src/ru/polka/nas/Feed.java test/ru/polka/nas/FeedTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/ta ru.polka.nas.FeedTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+x=r("javac -encoding UTF-8 -d /tmp/ta src/ru/polka/nas/Marks.java test/ru/polka/nas/MarksTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/ta ru.polka.nas.MarksTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l))
+S="src/ru/polka/nas/"; x=r(f"rm -rf /tmp/te; javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/te $(find test/fake -name '*.java') "+" ".join(S+k+".java" for k in "Edits Syno Quick Twin Mirror NasSide Pair Throttle".split())+f" test/ru/polka/nas/EditsTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/te:{j} ru.polka.nas.EditsTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l and "Note" not in l))
+x=r(f"rm -rf /tmp/tf; mkdir /tmp/tf; javac -nowarn -encoding UTF-8 -cp {j} -d /tmp/tf "+" ".join(S+k+".java" for k in "Face Health Copies".split())+f" test/ru/polka/nas/FaceTest.java && JAVA_TOOL_OPTIONS= java -cp /tmp/tf:{j} ru.polka.nas.FaceTest"); print(x.stdout, "\n".join(l for l in x.stderr.splitlines() if "Picked" not in l and "Note" not in l))

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_ground">#FF14171F</color>
+    <color name="w_tile">#FF242937</color>
+    <color name="w_ink">#FFF3F4FA</color>
+    <color name="w_dim">#FFA6ABBF</color>
+    <color name="w_bad">#FFFF8A8A</color>
+    <color name="w_hot">#FFFFB95C</color>
+    <color name="w_track">#FF2B3142</color>
+</resources>

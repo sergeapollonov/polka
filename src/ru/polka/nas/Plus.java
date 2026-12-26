@@ -1,0 +1,70 @@
+package ru.polka.nas;
+
+import android.content.*;
+import android.net.Uri;
+import java.io.*;
+import java.net.InetAddress;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import org.json.*;
+
+/** Calls of the page that came with version 6. Everything here works from any thread and without the screen. */
+final class Plus {
+    static final Object NO = new Object();
+    static Object call(Context c, Store store, Syno s, String m, JSONObject a) throws Exception {
+        String nas = store.currentId();
+        if (m.equals("arc")) return s.arc(a.getString("path"), a.isNull("body") ? null : a.getString("body"));
+        if (m.equals("arcLook")) return look(c, a.getString("model"), a.optBoolean("force"));
+        if (m.equals("arcMark")) { SharedPreferences p = WatchJob.prefs(c); if (a.isNull("loader") && a.isNull("control")) p.edit().remove("arc:" + nas).apply(); else p.edit().putString("arc:" + nas, a.toString()).apply(); return null; }
+        if (m.equals("arcSave")) { Transfers.T t = new Transfers.T(); t.kind = "down"; t.api = s; t.name = a.getString("name"); t.cgi = a.getString("path"); t.path = "ARC Control"; t.size = -1; Transfers.add(c, t); return null; }
+        if (m.equals("exec")) return Shade.exec(c, nas, a.getInt("port"), a.getString("cmd"), a.isNull("trust") ? null : a.getString("trust"), 120);
+        if (m.equals("shade")) { SharedPreferences p = Shade.prefs(c); if (a.has("k")) { if (a.isNull("v")) p.edit().remove(a.getString("k")).commit(); else p.edit().putString(a.getString("k"), a.getJSONObject("v").put("nas", nas).toString()).commit(); } return new JSONObject().put("copy", new JSONObject(p.getString("copy", "{}"))).put("cmd", new JSONObject(p.getString("cmd", "{}"))); }
+        if (m.equals("past")) { JSONArray l = new JSONArray(); for (JSONObject o : Past.read(Past.file(c.getFilesDir(), nas))) l.put(o); return l; }
+        if (m.equals("md5")) return JSONObject.quote(s.md5(a.getString("path")));
+        if (m.equals("pairs")) return Pairs.json(c);
+        if (m.equals("pairAdd")) {
+            JSONArray l = Pairs.list(c); for (int i = 0; i < l.length(); i++) { JSONObject o = l.getJSONObject(i); String x = o.getString("path") + "/", y = a.getString("path") + "/"; if (o.getString("nas").equals(nas) && o.getString("tree").equals(a.getString("tree")) || o.getString("nas").equals(nas) && (x.startsWith(y) || y.startsWith(x)) && (o.getString("mode").equals("both") || a.getString("mode").equals("both"))) throw new IOException("PAIRED"); }
+            if (a.getString("path").lastIndexOf('/') > 0) NasSide.mkdir(s, a.getString("path")); JSONObject o = new JSONObject().put("id", UUID.randomUUID().toString()).put("nas", nas).put("on", true); for (String k : new String[] { "tree", "name", "path", "mode" }) o.put(k, a.getString(k)); o.put("wifi", a.optBoolean("wifi", true)); Pairs.put(c, o, true); Pairs.inApp(c, o.getString("id"), false); return Pairs.json(c);
+        }
+        if (m.equals("pairSet")) { JSONObject o = Pairs.find(c, a.getString("id")); if (o != null) { if (a.has("on")) o.put("on", a.getBoolean("on")); if (a.has("wifi")) o.put("wifi", a.getBoolean("wifi")); Pairs.put(c, o, false); } return Pairs.json(c); }
+        if (m.equals("pairRemove")) { Pairs.remove(c, a.getString("id")); return Pairs.json(c); }
+        if (m.equals("pairRun")) { Pairs.inApp(c, a.getString("id"), a.optBoolean("sure")); return null; }
+        if (m.equals("pairStop")) { Pairs.stop = true; return null; }
+        if (m.equals("phoneNew")) return Pics.recent(c, a.getInt("days"));
+        if (m.equals("tvs")) { JSONArray l = new JSONArray(); for (Dlna.Tv t : Dlna.find(4500, null)) l.put(new JSONObject().put("name", t.name).put("control", t.control).put("host", t.host)); return l; }
+        if (m.equals("castShow")) return cast(c, s, a);
+        if (m.equals("castPause")) { Dlna.pause(a.getString("control"), a.getBoolean("on")); return null; }
+        if (m.equals("castStop")) { Stream.unshare(); if (!a.isNull("control")) Dlna.stop(a.getString("control")); return null; }
+        if (m.equals("photoEdit")) return edit(c, s, a);
+        return NO;
+    }
+    /** Asked from GitHub at most every six hours, unless the person wants it now. */
+    static JSONObject look(Context c, String model, boolean force) throws Exception {
+        SharedPreferences p = c.getSharedPreferences("arc", Context.MODE_PRIVATE); JSONObject was = null; try { was = new JSONObject(p.getString("look", "")); } catch (JSONException e) { } if (was != null && !was.optString("model").equals(model)) was = null;
+        if (!force && was != null && Math.abs(System.currentTimeMillis() - was.optLong("at")) < 6 * 3600000L && !was.has("tableError")) return was;
+        JSONObject o = Arc.look(model); if (was != null && o.has("tableError") && was.has("builds")) o.put("builds", was.get("builds")).put("table", was.opt("table")).put("platform", was.optString("platform")); p.edit().putString("look", o.toString()).apply(); return o;
+    }
+    private static JSONObject cast(Context c, Syno s, JSONObject a) throws Exception {
+        JSONObject o = a.getJSONObject("item"); String host = a.getString("host"), name = o.getString("name"), url; boolean video = a.getBoolean("video"); InetAddress me = Dlna.mine(host); if (me.isAnyLocalAddress() || me.isLoopbackAddress() && !host.startsWith("127.")) throw new IOException("LAN"); Stream.Entry e = new Stream.Entry(); e.api = s;
+        if (o.has("phone")) { if (video) throw new IOException("NOTV"); File f = new File(new File(c.getCacheDir(), "thumbs"), "cast" + o.getLong("phone")); f.getParentFile().mkdirs(); Pics.copy(new ByteArrayInputStream(Pics.phone(c, o.getLong("phone"), false, 1920)), new FileOutputStream(f)); e.file = f; }
+        else if (video) { e.ver = 2; if (o.has("space")) { e.name = o.getString("space") + ".Download"; e.ver = 1; e.params = Syno.photoParams(o.getLong("unit"), o.optString("key")); } else { e.name = "SYNO.FileStation.Download"; e.params = Syno.fileParams(o.getString("path")); } }
+        else e.file = still(c, s, o.has("space") ? o.getString("space") : null, o.has("space") ? "xl" : "large", o.has("space") ? o.optString("key") : a.optString("time"), o.has("space") ? String.valueOf(o.getLong("unit")) : o.getString("path"));
+        e.mime = video ? OpenProvider.mime(name) : "image/jpeg"; if (video && !e.mime.startsWith("video")) e.mime = "video/mp4"; url = Stream.share(e, video ? Transfers.clean(name) : "photo.jpg", me, InetAddress.getByName(host)); TransferService.start(c); Dlna.show(a.getString("control"), url, name, e.mime); return new JSONObject().put("ok", true);
+    }
+    /** The preview of the NAS or, when it has none, a picture made of the original. */
+    static File still(Context c, Syno s, String space, String size, String key, String id) throws IOException {
+        File dir = new File(c.getCacheDir(), "thumbs");
+        try { return Thumbs.get(s, dir, space, size, key, id); } catch (IOException e) {
+            File f = Thumbs.file(s, dir, space, size, key, id), t = File.createTempFile("orig", null, c.getCacheDir());
+            try { fetch(s, space, id, key, t, 80000000L); dir.mkdirs(); Thumbs.write(f, new ByteArrayInputStream(Pics.jpeg(Pics.read(t, 2048), 88))); return f; } catch (OutOfMemoryError x) { throw new IOException("BIG"); } finally { t.delete(); } }
+    }
+    static void fetch(Syno s, String space, String id, String key, File to, final long max) throws IOException { OutputStream o = new FileOutputStream(to); Syno.Progress p = new Syno.Progress() { public void at(long d) throws IOException { if (d > max) throw new IOException("BIG"); } }; try { if (space == null) s.download(id, o, p); else s.downloadPhoto(space, Long.parseLong(id), key, o, p); } finally { o.close(); } }
+    /** The changed copy goes beside the original, which stays as it was. */
+    private static JSONObject edit(Context c, Syno s, JSONObject a) throws Exception {
+        JSONObject o = a.getJSONObject("item"); JSONArray k = a.getJSONArray("cut"); double[] cut = { k.getDouble(0), k.getDouble(1), k.getDouble(2), k.getDouble(3) }; boolean photo = o.has("space"); String name = o.getString("name"); int d = name.lastIndexOf('.'); String made = (d > 0 ? name.substring(0, d) : name) + " (правка).jpg";
+        File t = File.createTempFile("orig", null, c.getCacheDir()), r = File.createTempFile("edit", ".jpg", c.getCacheDir());
+        try { fetch(s, photo ? o.getString("space") : null, photo ? String.valueOf(o.getLong("unit")) : o.getString("path"), o.optString("key"), t, 200000000L); Pics.edit(t, a.getInt("turn"), cut, r); final File f = r; Syno.Source src = new Syno.Source() { public InputStream open() throws IOException { return new FileInputStream(f); } }; Syno.Progress p = new Syno.Progress() { public void at(long x) { } }; long mt = a.optLong("mtime");
+            if (photo) s.uploadPhoto(o.getString("space"), made, r.length(), mt, "rename", src, p); else { String dir = o.getString("path"); dir = dir.substring(0, dir.lastIndexOf('/')); String stem = made.substring(0, made.length() - 5), n = made; for (int i = 2; !s.upload(dir, n, r.length(), mt, false, src, p); i++) { if (i > 50) throw new IOException("STORAGE"); n = stem + " " + i + ").jpg"; } made = n; }
+            return new JSONObject().put("name", made); } finally { t.delete(); r.delete(); }
+    }
+}

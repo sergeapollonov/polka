@@ -1,0 +1,118 @@
+package ru.polka.nas;
+
+import android.content.*;
+import android.security.keystore.*;
+import android.util.Base64;
+import java.io.IOException;
+import java.security.KeyStore;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import org.json.*;
+
+/** Saved NAS list. Passwords and 2FA device tokens are encrypted with a key that never leaves Android Keystore. */
+final class Store {
+    private static final String ALIAS = "polka";
+    private static final Map<String, Syno> live = new ConcurrentHashMap<String, Syno>();
+    /** Every screen and background job makes a Store of its own, so they share one lock: two changes at once must not undo each other. */
+    private static final Object LOCK = new Object();
+    private final SharedPreferences p;
+
+    Store(Context c) {
+        p = c.getSharedPreferences("conn", Context.MODE_PRIVATE); final SharedPreferences w = WatchJob.prefs(c.getApplicationContext());
+        if (Syno.sink == null) Syno.sink = new Syno.Sink() { public void signed(long at) { synchronized (LOCK) { StringBuilder b = new StringBuilder(); for (String s : w.getString("own", "").split(",")) if (s.length() > 0 && at - Long.parseLong(s) < 2 * 86400000L) b.append(s).append(','); w.edit().putString("own", b.toString() + at).commit(); } } };
+        if (p.contains("url")) try { // version 1.0 kept a single NAS in separate fields
+            JSONObject o = new JSONObject().put("id", UUID.randomUUID().toString());
+            for (String k : new String[] { "url", "user", "pass", "device", "pin" }) if (p.contains(k)) o.put(k, p.getString(k, null));
+            p.edit().clear().putString("list", new JSONArray().put(o).toString()).putString("current", o.getString("id")).commit();
+        } catch (JSONException e) { }
+    }
+    JSONArray list() { try { return new JSONArray(p.getString("list", "[]")); } catch (JSONException e) { return new JSONArray(); } }
+    JSONObject find(String id) {
+        JSONArray a = list();
+        for (int i = 0; i < a.length(); i++) if (a.optJSONObject(i).optString("id").equals(id)) return a.optJSONObject(i);
+        return null;
+    }
+    String currentId() { return p.getString("current", ""); }
+    void current(String id) { p.edit().putString("current", id).apply(); }
+    private void put(JSONObject o, boolean remove) throws JSONException { synchronized (LOCK) {
+        JSONArray a = list(), b = new JSONArray(); boolean done = false;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject x = a.getJSONObject(i);
+            if (!x.optString("id").equals(o.optString("id"))) b.put(x); else if (!remove) { b.put(o); done = true; }
+        }
+        if (!done && !remove) b.put(o);
+        p.edit().putString("list", b.toString()).commit();
+    } }
+    void set(String id, String key, Object v) throws JSONException { synchronized (LOCK) { JSONObject o = find(id); if (o != null) put(o.put(key, v), false); } }
+    void home(String id, String url, String pin) throws JSONException { synchronized (LOCK) {
+        JSONObject o = find(id); if (o == null) return; o.remove("home"); o.remove("homePin"); o.remove("homeSure");
+        if (url != null) { o.put("home", url); if (pin != null) o.put("homePin", pin); } put(o, false);
+    } }
+    void quick(String id, String qc) throws JSONException { synchronized (LOCK) { JSONObject o = find(id); if (o == null) return; o.remove("qc"); if (qc != null) o.put("qc", qc); put(o, false); } }
+    String password(String id) { JSONObject o = find(id); return o == null || !o.has("pass") ? null : unseal(o.optString("pass")); }
+    void remove(String id) throws JSONException {
+        put(new JSONObject().put("id", id), true); live.remove(id);
+        JSONArray a = list(); if (id.equals(currentId())) current(a.length() > 0 ? a.getJSONObject(0).getString("id") : "");
+    }
+    /** What the UI may know: no secrets. */
+    JSONArray open() throws JSONException {
+        JSONArray a = list(), b = new JSONArray();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject x = a.getJSONObject(i);
+            b.put(new JSONObject().put("id", x.getString("id")).put("url", x.getString("url")).put("user", x.getString("user")).put("name", x.optString("name"))
+                .put("model", x.optString("model")).put("macs", x.optJSONArray("macs")).put("home", x.optString("home")).put("qc", x.optString("qc")).put("signed", live.containsKey(x.getString("id")) || x.has("pass")));
+        }
+        return b;
+    }
+    String login(String url, String user, String pass, String otp, boolean keep, String pin) throws Exception {
+        JSONObject o = null; JSONArray a = list();
+        for (int i = 0; i < a.length(); i++) { JSONObject x = a.getJSONObject(i); if (x.optString("url").equals(url) && x.optString("user").equals(user)) o = x; }
+        if (o == null) o = new JSONObject().put("id", UUID.randomUUID().toString()).put("url", url).put("user", user);
+        if (pin == null && o.has("pin")) pin = o.getString("pin");
+        Syno s = new Syno(url, user, pass, o.has("device") ? unseal(o.getString("device")) : null, pin);
+        if (o.has("home")) { s.home(o.getString("home"), o.optString("homePin", null)); s.demand(o.optBoolean("homeSure")); } if (o.has("qc")) s.quick(o.getString("qc"));
+        String dev = s.login(otp); JSONObject now = find(o.getString("id")); if (now != null) o = now; // something may have been saved while the NAS was answering
+        o.remove("pass"); o.remove("device"); if (pin != null) o.put("pin", pin);
+        if (keep) { o.put("pass", seal(pass)); if (dev != null) o.put("device", seal(dev)); }
+        String id = o.getString("id"); put(o, false); live.put(id, s); current(id);
+        return id;
+    }
+    /** An address and an account stay in the list, the password goes away. */
+    Syno forget(String id) throws JSONException { synchronized (LOCK) { JSONObject o = find(id); if (o != null) { o.remove("pass"); o.remove("device"); put(o, false); } return live.remove(id); } }
+
+    Syno syno(String id) throws IOException { synchronized (LOCK) {
+        Syno s = live.get(id); if (s != null) return s;
+        JSONObject o = find(id); String pw = o == null || !o.has("pass") ? null : unseal(o.optString("pass"));
+        if (pw == null) throw new Syno.ApiError(400, "SYNO.API.Auth");
+        s = new Syno(o.optString("url"), o.optString("user"), pw, o.has("device") ? unseal(o.optString("device")) : null, o.has("pin") ? o.optString("pin") : null);
+        if (o.has("home")) { s.home(o.optString("home"), o.optString("homePin", null)); s.demand(o.optBoolean("homeSure")); } if (o.has("qc")) s.quick(o.optString("qc"));
+        live.put(id, s); return s;
+    } }
+
+    private static String unseal(String s) {
+        try {
+            byte[] b = Base64.decode(s, Base64.NO_WRAP);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, b, 0, 12));
+            return new String(c.doFinal(b, 12, b.length - 12), "UTF-8");
+        } catch (Exception e) { return null; }
+    }
+    private static String seal(String v) throws Exception {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, key());
+        byte[] iv = c.getIV(), d = c.doFinal(v.getBytes("UTF-8")), o = new byte[12 + d.length];
+        System.arraycopy(iv, 0, o, 0, 12); System.arraycopy(d, 0, o, 12, d.length);
+        return Base64.encodeToString(o, Base64.NO_WRAP);
+    }
+    private static synchronized SecretKey key() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
+        SecretKey k = (SecretKey) ks.getKey(ALIAS, null);
+        if (k != null) return k;
+        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        g.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return g.generateKey();
+    }
+}

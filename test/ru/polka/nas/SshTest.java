@@ -1,0 +1,28 @@
+package ru.polka.nas;
+
+import java.io.*;
+import java.util.*;
+import org.json.*;
+
+/** The terminal against servers that accept only some algorithms, and a session opened from another address. */
+public class SshTest {
+    static void ck(boolean b, String m) { System.out.println((b ? "PASS " : "FAIL ") + m); }
+    static byte[] hex(String s) { byte[] b = new byte[s.length() / 2]; for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16); return b; }
+    static String hex(byte[] b) { StringBuilder s = new StringBuilder(); for (byte x : b) s.append(String.format("%02x", x & 255)); return s.toString(); }
+    static void moved() throws IOException { new java.net.URL("http://127.0.0.1:5909/moved").openStream().close(); }
+    static String why(int port, String key) { try { return Ssh.run("127.0.0.1", port, "polkatest", "Pa ss-1", key, "echo ok", 20).out.trim(); } catch (Ssh.KeyError e) { return "key " + e.type + " " + e.changed; } catch (Exception e) { return Errors.of(e); } }
+    public static void main(String[] a) throws Exception {
+        // RFC 7748, 5.2 and 6.1; RFC 8032, 7.1
+        ck(hex(Curve.mult(hex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4"), hex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c"))).equals("c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"), "X25519: vector 1");
+        ck(hex(Curve.mult(hex("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d"), hex("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493"))).equals("95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957"), "X25519: vector 2");
+        byte[] pk = hex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"), sg = hex("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
+        ck(Curve.check(pk, hex("72"), sg), "Ed25519: good signature"); ck(!Curve.check(pk, hex("73"), sg), "Ed25519: another text"); sg[3] ^= 1; ck(!Curve.check(pk, hex("72"), sg), "Ed25519: spoilt signature");
+        ck(why(2301, a[2]).equals("ok"), "curve25519, aes-gcm, ed25519 key: " + why(2301, a[2])); ck(why(2302, a[1]).equals("ok"), "curve25519, etm, rsa key: " + why(2302, a[1])); ck(why(2303, a[1]).equals("ok"), "old server with ssh-rsa only: " + why(2303, a[1])); ck(why(2305, a[0]).equals("ok"), "group16: " + why(2305, a[0]));
+        String s = why(2304, a[0]); ck(s.startsWith("sshalg:kex sntrup761"), "no common algorithm is named: " + s); s = why(2306, a[0]); ck(s.equals("sshdrop"), "server hangs up at once: " + s); s = why(2399, a[0]); ck(s.equals("refused"), "closed port: " + s);
+        ck(why(2222, a[1]).equals("ok") && why(2222, a[2]).equals("ok"), "a key accepted earlier is found whatever its kind"); s = why(2222, "SHA256:x"); ck(s.equals("key ecdsa true"), "a changed key is still noticed: " + s); s = why(2301, a[0]); ck(s.equals("key ed25519 true"), "changed key of the only kind: " + s);
+        ck(Ssh.probe("127.0.0.1", 2222).equals("ecdsa"), "probe without a password"); ck(Ssh.reach(Arrays.asList("127.0.0.9", "127.0.0.1"), 2222).equals("127.0.0.1"), "the address with an open port is taken");
+        // error 150: the phone went over to another network, and the session was opened from the old address
+        Syno n = new Syno(a[3], "admin", "p&ss=\u0451", null, null); n.login(null); final byte[] f = "abc".getBytes("UTF-8"); Syno.Source src = new Syno.Source() { public InputStream open() { return new ByteArrayInputStream(f); } }; Syno.Progress pr = new Syno.Progress() { public void at(long d) { } };
+        moved(); String was = n.session(); n.upload("/backup", "a150.txt", 3, 0, true, src, pr); ck(!was.equals(n.session()), "error 150 on upload: signs in again and sends the file"); moved(); ck(n.call("SYNO.FileStation.List", 2, "list_share", new HashMap<String, String>()).has("shares"), "error 150 on a call"); moved(); ByteArrayOutputStream o = new ByteArrayOutputStream(); n.download("/backup/a150.txt", o, pr); ck(o.toString().equals("abc"), "error 150 on a download");
+    }
+}

@@ -1,0 +1,618 @@
+package ru.polka.nas;
+
+import java.io.*;
+import java.net.*;
+import java.security.*;
+import java.security.cert.*;
+import java.util.*;
+import javax.net.ssl.*;
+import org.json.*;
+
+/** DSM Web API client. No Android classes here, so it can be tested on a plain JVM. */
+public class Syno {
+    public static class ApiError extends IOException {
+        public final int code; public final String api;
+        public ApiError(int code, String api) { super("DSM error " + code + " in " + api); this.code = code; this.api = api; }
+    }
+    /** Server certificate is not trusted by the system and is not the pinned one. */
+    public static class CertError extends IOException {
+        public final String fp;
+        public CertError(String fp) { super("untrusted certificate"); this.fp = fp; }
+    }
+    /** Our own side has called it off: says nothing about the network. */
+    public static class Halt extends IOException { }
+    public interface Progress { void at(long done) throws IOException; }
+    public interface Source { InputStream open() throws IOException; }
+
+    public final String base;
+    private final String user, pass;
+    private volatile String device, sid, token;
+    private final String pin;
+    private volatile String seenFp;
+    private final SSLSocketFactory ssl;
+    private final HostnameVerifier verifier, homeVerifier;
+    /** The same NAS by its home address; null when not set. route is the address in use now: base or home. */
+    private volatile String home, homePin, route;
+    /** QuickConnect: the ID (null when not used), whether there is no other address at all, and what was found for it. */
+    private volatile String qc, tld = "to", quick; private volatile boolean relay; private final boolean only; private volatile long quickAt, quickBad, strayed;
+    private final Object seeking = new Object();
+    private JSONObject info;
+    private long infoAt;
+
+    public Syno(String base, String user, String pass, String device, String pin) throws IOException {
+        this.base = base; this.route = base; this.user = user; this.pass = pass; this.device = device; this.pin = pin;
+        String q = base.matches("(?i)https://[a-z0-9-]+\\.quickconnect\\.(to|cn)") ? Quick.id(base) : null; only = q != null; if (only) { qc = q; tld = base.substring(base.length() - 2); }
+        try {
+            TrustManagerFactory f = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            f.init((KeyStore) null);
+            X509TrustManager found = null;
+            for (TrustManager t : f.getTrustManagers()) if (t instanceof X509TrustManager) { found = (X509TrustManager) t; break; }
+            final X509TrustManager sys = found;
+            X509TrustManager tm = new X509TrustManager() {
+                public void checkClientTrusted(X509Certificate[] c, String a) throws CertificateException { throw new CertificateException(); }
+                public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {
+                    String fp = fingerprint(c[0]);
+                    if (fp.equals(Syno.this.pin) || fp.equals(homePin)) return;
+                    try { sys.checkServerTrusted(c, a); }
+                    catch (CertificateException e) { seenFp = fp; throw e; }
+                }
+                public X509Certificate[] getAcceptedIssuers() { return sys.getAcceptedIssuers(); }
+            };
+            SSLContext c = SSLContext.getInstance("TLS");
+            c.init(null, new TrustManager[] { tm }, null);
+            ssl = c.getSocketFactory();
+        } catch (GeneralSecurityException e) { throw new IOException(e); }
+        final String host = new URL(base).getHost();
+        homeVerifier = new HostnameVerifier() { // at home the address is an IP, so the certificate must be ours or be issued for our outside name
+            public boolean verify(String ip, SSLSession s) {
+                try {
+                    X509Certificate c = (X509Certificate) s.getPeerCertificates()[0]; String fp = fingerprint(c);
+                    if (fp.equals(Syno.this.pin) || fp.equals(homePin) || issuedFor(c, host)) return true;
+                    seenFp = fp;
+                } catch (Exception e) { }
+                return false;
+            }
+        };
+        final HostnameVerifier def = HttpsURLConnection.getDefaultHostnameVerifier();
+        verifier = new HostnameVerifier() {
+            public boolean verify(String host, SSLSession s) {
+                try {
+                    String fp = fingerprint((X509Certificate) s.getPeerCertificates()[0]);
+                    if (fp.equals(Syno.this.pin)) return true;
+                    if (def.verify(host, s)) return true;
+                    seenFp = fp;
+                } catch (Exception e) { return false; }
+                return false;
+            }
+        };
+    }
+
+    static boolean issuedFor(X509Certificate c, String host) throws CertificateException {
+        if (c.getSubjectAlternativeNames() == null || host.matches("[0-9.:]+")) return false;
+        for (List<?> n : c.getSubjectAlternativeNames()) if (Integer.valueOf(2).equals(n.get(0))) {
+            String s = String.valueOf(n.get(1)).toLowerCase(Locale.ROOT), h = host.toLowerCase(Locale.ROOT); int dot = h.indexOf('.');
+            if (s.equals(h) || (s.startsWith("*.") && dot > 0 && s.substring(1).equals(h.substring(dot)))) return true;
+        }
+        return false;
+    }
+    /** Sets the QuickConnect ID as a reserve for the main address. */
+    public void quick(String id) { if (only) return; if (route.equals(quick)) route = base; qc = id; quick = null; quickBad = 0; }
+    /** Looks the NAS up through QuickConnect now. Returns whether the way goes through a relay of Synology. */
+    public boolean seekNow() throws IOException { quickBad = 0; synchronized (seeking) { quick = null; } seek(); return relay; }
+    private void seek() throws IOException {
+        synchronized (seeking) {
+            if (quick != null) return; if (System.currentTimeMillis() - quickBad < 20000) throw new ConnectException("QuickConnect");
+            try {
+                Quick.Found f = new Quick(qc, tld).find(new Quick.Probe() { public boolean is(String url, boolean r, String ezid) throws IOException {
+                    HttpURLConnection c = conn(url, "/webman/pingpong.cgi?action=cors&quickconnect=true", false); if (r) c.setRequestProperty("Cookie", "type=tunnel");
+                    try { c.setConnectTimeout(r ? 6000 : 2500); c.setReadTimeout(r ? 12000 : 3500); okHttp(c); JSONObject o = new JSONObject(new String(all(c.getInputStream()), "UTF-8")); return o.optBoolean("success") && ezid.equalsIgnoreCase(o.optString("ezid")); }
+                    catch (JSONException e) { return false; } catch (IOException e) { throw map(e); } finally { c.disconnect(); }
+                } }, pin != null);
+                relay = f.relay; quick = f.url; quickAt = System.currentTimeMillis();
+            } catch (IOException e) { quickBad = System.currentTimeMillis(); throw e; }
+        }
+    }
+    /** The address for the next request. With nothing but an ID it has to be found first. */
+    private String way() throws IOException {
+        if (Boolean.TRUE.equals(safe.get()) && !route.startsWith("https:")) { String t = tls; if (t == null) t = homeTls(); return t != null ? t : only ? seekFor() : base; }
+        if (only && route.equals(base)) route = seekFor(); return route;
+    }
+    /** The home NAS by https. Its certificate must be ours, so this also proves whose address that is; plain http proves nothing. */
+    private volatile String tls; private volatile long tlsBad; private volatile boolean proved;
+    /** Set once the home address has been proved: from then on it is used only with a proof. In a strange network the same numbers may belong to anybody. */
+    boolean proved() { return proved; } void demand(boolean on) { proved = on; }
+    private String homeTls() {
+        String h = home; if (h == null || h.startsWith("https:") || System.currentTimeMillis() - tlsBad < 30000) return null;
+        try { URL b = new URL(base); String host = new URL(h).getHost(); Set<Integer> ports = new LinkedHashSet<Integer>(); ports.add(5001); if (b.getProtocol().equals("https")) ports.add(b.getPort() < 0 ? 443 : b.getPort());
+            for (int p : ports) { String u = "https://" + host + ":" + p; HttpURLConnection c = conn(u, HELLO, false);
+                try { c.setConnectTimeout(1500); c.setReadTimeout(4000); if (parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) { tls = u; proved = true; return u; } } catch (IOException e) { seenFp = null; } finally { c.disconnect(); } }
+        } catch (IOException e) { }
+        tlsBad = System.currentTimeMillis(); return null;
+    }
+    private static final String HELLO = "/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query=SYNO.API.Auth";
+    private boolean homeHost(String at) { try { return home != null && !at.equals(base) && new URL(at).getHost().equals(new URL(home).getHost()); } catch (MalformedURLException e) { return false; } }
+    /** Whether the NAS answers at any of its addresses. Short waits: this is asked again and again while the connection is gone. */
+    public boolean alive() {
+        for (int i = 0; i < 3; i++) {
+            if (home != null && !atHome()) try { checkHome(); if (atHome()) return true; } catch (IOException e) { }
+            String at; HttpURLConnection c; try { at = way(); c = conn(at, HELLO, false); } catch (IOException e) { return false; }
+            try { c.setConnectTimeout(4000); c.setReadTimeout(6000); return parse(c, "SYNO.API.Info").has("SYNO.API.Auth"); }
+            catch (IOException e) { String was = route; if (!left(e, at) && was.equals(route)) return false; } finally { c.disconnect(); }
+        }
+        return false;
+    }
+    /** Where to open the pages of DSM itself: people type passwords there, so https if there is any way to it. */
+    public String desk() {
+        String r = route; if (r.startsWith("https:")) return r; String t = tls; if (t == null) t = homeTls(); if (t != null) return t; if (!base.startsWith("https:") || only) return r;
+        HttpURLConnection c = null; try { c = conn(base, HELLO, false); c.setConnectTimeout(3000); c.setReadTimeout(5000); if (parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) return base; } catch (IOException e) { seenFp = null; } finally { if (c != null) c.disconnect(); } return r;
+    }
+    private String seekFor() throws IOException { seek(); String q = quick; if (q == null) throw new ConnectException("QuickConnect"); return q; }
+    /** Where to go when the home address is of no use. */
+    private String rest() { String q = quick; return q != null && System.currentTimeMillis() - quickAt < 300000 ? q : base; }
+    /** The phone is on another network: what was found before may not hold there. */
+    public void fresh() { tls = null; tlsBad = 0; if (route.equals(quick)) route = base; quick = null; quickBad = 0; }
+    public boolean relayed() { return relay && route.equals(quick); }
+    /** home, main, quick (QuickConnect, straight to the NAS) or relay (through a server of Synology). */
+    public String via() { return atHome() ? "home" : route.equals(quick) ? relay ? "relay" : "quick" : "main"; }
+    /** After a fault the app went over to a reserve address: time to see whether the better one is back. */
+    public boolean due() { return strayed > 0 && System.currentTimeMillis() - strayed > 90000; }
+    /** Set while passwords and keys are being sent: then only https will do. */
+    private final ThreadLocal<Boolean> safe = new ThreadLocal<Boolean>();
+
+    public void home(String url, String pin) { tls = null; tlsBad = 0; proved = false; route = rest(); home = url; homePin = pin; }
+    /** The host in use now, for connections other than the web API. */
+    public String host() throws IOException { return new URL(way()).getHost(); }
+    /** All addresses the NAS may answer at besides the web API, the one in use first. */
+    public List<String> hosts() throws IOException { Set<String> l = new LinkedHashSet<String>(); l.add(host()); if (home != null) l.add(new URL(home).getHost()); if (!only) l.add(new URL(base).getHost()); return new ArrayList<String>(l); }
+    public String at() { return route; }
+    public String session() { return sid; }
+    /** Whether a certificate shown to another client belongs to this NAS. nameOnly: its chain is fine and only the name differs. */
+    public boolean known(X509Certificate c, boolean nameOnly) {
+        try { String fp = fingerprint(c); return fp.equals(pin) || (atHome() && (fp.equals(homePin) || (nameOnly && issuedFor(c, new URL(base).getHost())))); } catch (Exception e) { return false; }
+    }
+    public boolean atHome() { return home != null && route.equals(home); }
+    /** Looks whether the home address answers and is the same NAS. Nothing secret is sent before that is known. */
+    public void checkHome() throws IOException {
+        strayed = 0; String h = home; if (h == null) { route = rest(); if (route.equals(quick) && !only) strayed = System.currentTimeMillis(); return; }
+        HttpURLConnection c = conn(h, HELLO, false);
+        try {
+            c.setConnectTimeout(1500); c.setReadTimeout(4000);
+            if (!parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) throw new IOException("NOT_DSM");
+            if (h.startsWith("http:") && base.startsWith("https:")) { boolean must = proved; tls = null; tlsBad = 0; if (homeTls() == null && must) throw new ConnectException("connect: not proved to be the NAS"); }
+            if (h.equals(home)) route = h;
+        } catch (IOException e) { route = rest(); if (route.equals(quick) && !only) strayed = System.currentTimeMillis(); throw map(e); }
+        finally { c.disconnect(); }
+    }
+    /** This address does not answer: go on over the next one. True if the request surely was not sent, so it may be repeated. */
+    private boolean left(IOException e, String used) {
+        // A cancelled transfer or a missing file on the phone is no reason to leave the home network.
+        if (e instanceof ApiError || e instanceof Halt || e instanceof SizeError || e instanceof FileNotFoundException) return false;
+        String m = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT); boolean unsent = e instanceof ConnectException || e instanceof NoRouteToHostException || e instanceof UnknownHostException || (e instanceof SocketTimeoutException && m.contains("connect"));
+        if (used.equals(tls)) { tls = null; tlsBad = System.currentTimeMillis(); return unsent; }
+        if (used.equals(home)) { if (route.equals(used)) route = rest(); strayed = System.currentTimeMillis(); return unsent; }
+        if (used.equals(quick)) { quick = null; if (route.equals(used)) route = base; return unsent; }
+        if (qc == null || only || !unsent) return false;
+        try { seek(); route = quick; strayed = System.currentTimeMillis(); return true; } catch (IOException x) { return false; } // the main address is silent: try QuickConnect
+    }
+
+    static String fingerprint(X509Certificate c) throws CertificateException {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(c.getEncoded());
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < d.length; i++) { if (i > 0) b.append(':'); b.append(String.format(Locale.ROOT, "%02X", d[i] & 255)); }
+            return b.toString();
+        } catch (NoSuchAlgorithmException e) { throw new CertificateException(e); }
+    }
+
+    static String enc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (UnsupportedEncodingException e) { throw new RuntimeException(e); }
+    }
+
+    private HttpURLConnection conn(String path) throws IOException { return conn(way(), path, true); }
+    private HttpURLConnection conn(String at, String path, boolean secrets) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(at + path).openConnection();
+        if (c instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) c).setSSLSocketFactory(ssl);
+            ((HttpsURLConnection) c).setHostnameVerifier(at.equals(home) || homeHost(at) ? homeVerifier : verifier);
+        }
+        c.setInstanceFollowRedirects(false); // never replay credentials to another address
+        c.setConnectTimeout(at.equals(home) ? 3000 : 12000); c.setReadTimeout(60000);
+        c.setUseCaches(false);
+        String tunnel = relay && at.equals(quick) ? "type=tunnel" : ""; // without it the relay sends the client on to a web page
+        if (secrets && sid != null) c.setRequestProperty("Cookie", (tunnel.length() > 0 ? tunnel + "; " : "") + "id=" + sid); else if (tunnel.length() > 0) c.setRequestProperty("Cookie", tunnel);
+        if (secrets && token != null) c.setRequestProperty("X-SYNO-TOKEN", token);
+        return c;
+    }
+
+    /** Short requests under way. When the phone changes networks, the ones left on the old network would wait for a minute. */
+    private final Set<HttpURLConnection> busy = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<HttpURLConnection, Boolean>()));
+    void track(HttpURLConnection c) { busy.add(c); }
+    void done(HttpURLConnection c) { busy.remove(c); }
+    public List<HttpURLConnection> underWay() { synchronized (busy) { return new ArrayList<HttpURLConnection>(busy); } }
+    public void drop(List<HttpURLConnection> l) { for (HttpURLConnection c : l) if (busy.contains(c)) c.disconnect(); }
+
+    private IOException map(IOException e) {
+        if (e instanceof SSLException && seenFp != null) { String f = seenFp; seenFp = null; return new CertError(f); }
+        return e;
+    }
+
+    private static byte[] all(InputStream in) throws IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[16384]; int n;
+        try { while ((n = in.read(b)) > 0) o.write(b, 0, n); } finally { in.close(); }
+        return o.toByteArray();
+    }
+
+    private static void okHttp(HttpURLConnection c) throws IOException {
+        int r = c.getResponseCode();
+        if (r / 100 == 3) throw new IOException("REDIRECT " + c.getHeaderField("Location"));
+        if (r != 200) throw new IOException("HTTP " + r);
+    }
+
+    private static JSONObject parse(HttpURLConnection c, String api) throws IOException {
+        okHttp(c);
+        String s = new String(all(c.getInputStream()), "UTF-8");
+        JSONObject o;
+        try { o = new JSONObject(s); } catch (JSONException e) { throw new IOException("NOT_DSM"); }
+        if (!o.optBoolean("success")) {
+            JSONObject er = o.optJSONObject("error");
+            int code = er == null ? 100 : er.optInt("code", 100);
+            JSONArray sub = er == null ? null : er.optJSONArray("errors");
+            if (sub != null && sub.length() > 0 && sub.optJSONObject(0) != null) code = sub.optJSONObject(0).optInt("code", code);
+            throw new ApiError(code, api);
+        }
+        JSONObject d = o.optJSONObject("data");
+        return d == null ? new JSONObject() : d;
+    }
+
+    private JSONObject post(String cgi, String api, Map<String, String> p) throws IOException {
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, String> e : p.entrySet()) {
+            if (b.length() > 0) b.append('&');
+            b.append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+        }
+        byte[] body = b.toString().getBytes("UTF-8");
+        for (int i = 0; ; i++) { String at = way(); try { return post(at, cgi, api, body); } catch (IOException e) { if (!left(e, at) || i > 1) throw e; } }
+    }
+    private JSONObject post(String at, String cgi, String api, byte[] body) throws IOException {
+        HttpURLConnection c = conn(at, "/webapi/" + cgi, true); track(c);
+        try {
+            if (api.endsWith("LetsEncrypt")) { done(c); c.setReadTimeout(600000); } // DSM answers when the certificate is ready
+            c.setRequestMethod("POST"); c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+            OutputStream o = c.getOutputStream(); o.write(body); o.close();
+            return parse(c, api);
+        } catch (IOException e) { throw map(e); } finally { done(c); }
+    }
+
+    /** DSM and package releases differ in API versions, so the wanted one is fitted into the supported range. */
+    private int fit(String api, int ver) {
+        JSONObject i = info == null ? null : info.optJSONObject(api);
+        return i == null ? ver : Math.max(i.optInt("minVersion", 1), Math.min(ver, i.optInt("maxVersion", ver)));
+    }
+    public boolean has(String api) throws IOException { cgi("SYNO.API.Auth"); return info.has(api); }
+
+    private synchronized String cgi(String api) throws IOException {
+        // Asked again for an unknown API: a package may have been installed since
+        if (info == null || (!info.has(api) && System.currentTimeMillis() - infoAt > 30000)) {
+            Map<String, String> p = new LinkedHashMap<String, String>();
+            p.put("api", "SYNO.API.Info"); p.put("version", "1"); p.put("method", "query"); p.put("query", "all");
+            info = post("query.cgi", "SYNO.API.Info", p); infoAt = System.currentTimeMillis();
+        }
+        JSONObject i = info.optJSONObject(api);
+        if (i == null) throw new ApiError(102, api);
+        String s = i.optString("path", "entry.cgi");
+        return s.matches("[A-Za-z0-9_./]+") && !s.contains("..") ? s : "entry.cgi";
+    }
+
+    /** Logs in and returns the device token, if DSM issued one (it replaces the 2FA code next time). */
+    public synchronized String login(String otp) throws IOException {
+        String cgi = cgi("SYNO.API.Auth");
+        int max = info.optJSONObject("SYNO.API.Auth").optInt("maxVersion", 3);
+        sid = null; token = null;
+        Map<String, String> p = new LinkedHashMap<String, String>();
+        p.put("api", "SYNO.API.Auth"); p.put("version", String.valueOf(Math.min(max, 6))); p.put("method", "login");
+        p.put("account", user); p.put("passwd", pass); p.put("format", "sid");
+        p.put("enable_syno_token", "yes");
+        p.put("device_name", "Polka Android");
+        if (otp != null && otp.length() > 0) { p.put("otp_code", otp); p.put("enable_device_token", "yes"); }
+        else if (device != null) p.put("device_id", device);
+        JSONObject d; boolean own = safe.get() == null && (base.startsWith("https:") || route.startsWith("https:")); if (own) safe.set(true); // a new sign-in at home over http must not carry the password in the open
+        try { d = post(cgi, "SYNO.API.Auth", p); } finally { if (own) safe.remove(); }
+        String t = d.optString("synotoken", "");
+        token = t.length() > 0 ? t : null;
+        sid = d.optString("sid", "");
+        String dev = d.optString("did", d.optString("device_id", ""));
+        if (otp != null && otp.length() > 0 && dev.length() > 0) device = dev;
+        synchronized (signed) { signed.add(System.currentTimeMillis()); while (signed.size() > 60) signed.remove(0); } Sink k = sink; if (k != null) k.signed(System.currentTimeMillis());
+        return device;
+    }
+
+    /** When this app itself signed in: such entries of the log are no news. */
+    static final List<Long> signed = new ArrayList<Long>(); interface Sink { void signed(long at); } static volatile Sink sink;
+    public void logout() {
+        try {
+            Map<String, String> p = new LinkedHashMap<String, String>();
+            p.put("api", "SYNO.API.Auth"); p.put("version", "1"); p.put("method", "logout"); p.put("_sid", sid);
+            post(cgi("SYNO.API.Auth"), "SYNO.API.Auth", p);
+        } catch (Exception e) { /* session dies on its own */ }
+        sid = null;
+    }
+
+    private static boolean expired(ApiError e) { return e.code == 106 || e.code == 107 || e.code == 119 || e.code == 150; } // 150: signed in from another address, as after a change of network
+
+    /** Logs in again unless another thread already did it for the same dead session. */
+    private synchronized void renew(String dead) throws IOException {
+        if (sid == null || sid.equals(dead)) login(null);
+    }
+
+    public JSONObject call(String api, int ver, String method, Map<String, String> params) throws IOException {
+        for (int i = 0; ; i++) {
+            String s = sid;
+            if (s == null) { renew(null); s = sid; }
+            Map<String, String> p = new LinkedHashMap<String, String>();
+            String cgi = cgi(api);
+            p.put("api", api); p.put("version", String.valueOf(fit(api, ver))); p.put("method", method);
+            p.putAll(params); p.put("_sid", s);
+            try { return post(cgi, api, p); }
+            catch (ApiError e) { if (i > 1 || !expired(e)) throw e; renew(s); }
+        }
+    }
+
+    private volatile boolean bare;
+    private static final String ARC = "/webman/3rdparty/arc-control/";
+    /** A script of the ARC Control package. It wants the DSM session, the token of the session and an administrator. body == null means GET. An action is never sent twice: the NAS may already be restarting. */
+    public JSONObject arc(String path, String body) throws IOException {
+        if (!path.matches("[A-Za-z-]+\\.cgi(\\?[A-Za-z0-9_=&%.,:+-]*)?")) throw new IllegalArgumentException("path");
+        for (int i = 0; ; i++) {
+            String s = sid; if (s == null || token == null && !bare) { renew(s); bare = token == null; s = sid; } String at = way(); HttpURLConnection c = null; boolean sent = false;
+            try {
+                c = conn(at, ARC + "scripts/" + path, true); c.setReadTimeout(180000);
+                if (body != null) { byte[] b = body.getBytes("UTF-8"); c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json"); c.setFixedLengthStreamingMode(b.length); c.connect(); sent = true; OutputStream o = c.getOutputStream(); o.write(b); o.close(); }
+                int r = c.getResponseCode(); if (r == 404) throw new IOException("NOARC"); okHttp(c); String t = new String(all(c.getInputStream()), "UTF-8"), u = t.trim(); JSONObject o;
+                if (u.startsWith("{")) try { o = new JSONObject(u); } catch (JSONException e) { o = new JSONObject().put("success", true).put("text", t); } else if (u.startsWith("[")) o = new JSONObject().put("success", true).put("list", new JSONArray(u)); else { if (u.startsWith("<")) throw new IOException("NOARC"); o = new JSONObject().put("success", true).put("text", t); }
+                if (o.has("auth") && !o.optBoolean("auth", true)) { if (o.optString("reason").equals("not-admin")) throw new ApiError(105, "ARC"); if (i > 0) throw new ApiError(119, "ARC"); renew(s); continue; }
+                return o;
+            } catch (JSONException e) { throw new IOException("NOT_DSM"); }
+            catch (ApiError e) { throw e; }
+            catch (IOException e) { e = map(e); if (sent && !(e instanceof ConnectException) || i > 1 || !left(e, at)) throw e; }
+            finally { if (c != null) c.disconnect(); }
+        }
+    }
+    /** A file that ARC Control gives: a snapshot of the configuration, a report, an image. */
+    public void arcFile(String path, OutputStream out, Progress pr) throws IOException {
+        if (!path.matches("[A-Za-z-]+\\.cgi(\\?[A-Za-z0-9_=&%.,:+-]*)?")) throw new IllegalArgumentException("path"); if (sid == null || token == null) renew(sid);
+        HttpURLConnection c = conn(way(), ARC + "scripts/" + path, true); try { c.setReadTimeout(180000); okHttp(c); String t = String.valueOf(c.getContentType()); InputStream in = c.getInputStream(); byte[] b = new byte[65536]; long d = 0; int n; boolean json = t.startsWith("application/json"); while ((n = in.read(b)) > 0) { if (d == 0 && json && c.getHeaderField("Content-Disposition") == null) throw new IOException("ARCFILE"); out.write(b, 0, n); pr.at(d += n); } if (d == 0) throw new IOException("ARCFILE"); } catch (IOException e) { throw map(e); } finally { c.disconnect(); }
+    }
+    public String token() { return token; }
+    /** The page of ARC Control, for its own window. */
+    public byte[] arcPage() throws IOException { if (sid == null || token == null) renew(sid); HttpURLConnection c = conn(way(), ARC + "ui/index.html", true); try { if (c.getResponseCode() == 404) throw new IOException("NOARC"); okHttp(c); return all(c.getInputStream()); } catch (IOException e) { throw map(e); } finally { c.disconnect(); } }
+
+    /** Passwords and private keys travel only over https: from a plain home address this one call goes to the main one. */
+    private void needTls() throws IOException { if (!route.startsWith("https:") && !base.startsWith("https:")) throw new IOException("PLAIN"); safe.set(true); }
+    public JSONObject callSafe(String api, int ver, String method, Map<String, String> p) throws IOException { try { needTls(); return call(api, ver, method, p); } finally { safe.remove(); } }
+    /** The output of a long job, its last part when it is large. */
+    public String text(String api, int ver, String method, Map<String, String> params) throws IOException {
+        call("SYNO.DSM.Network", 1, "list", new LinkedHashMap<String, String>()); // the session is alive: the job itself is sent only once
+        Map<String, String> p = new LinkedHashMap<String, String>(); String cgi = cgi(api); p.put("api", api); p.put("version", String.valueOf(fit(api, ver))); p.put("method", method); p.putAll(params); p.put("_sid", sid); StringBuilder q = new StringBuilder(); for (Map.Entry<String, String> e : p.entrySet()) q.append(q.length() > 0 ? "&" : "").append(enc(e.getKey())).append('=').append(enc(e.getValue())); byte[] body = q.toString().getBytes("UTF-8");
+        HttpURLConnection c = conn("/webapi/" + cgi); try { c.setReadTimeout(900000); c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8"); OutputStream w = c.getOutputStream(); w.write(body); w.close(); okHttp(c); InputStream in = c.getInputStream(); ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[16384]; int n; while ((n = in.read(b)) > 0) { if (o.size() > 400000) { byte[] x = o.toByteArray(); o.reset(); o.write(x, x.length - 100000, 100000); } o.write(b, 0, n); } String t = new String(o.toByteArray(), "UTF-8"); if (t.trim().startsWith("{")) try { JSONObject r = new JSONObject(t), x = r.optJSONObject("error"); if (!r.optBoolean("success", true)) throw new ApiError(x == null ? 100 : x.optInt("code", 100), api); } catch (JSONException e) { } return t; } finally { c.disconnect(); } }
+    /** A settings call: values keep their JSON types and are written the way this API of this DSM wants them. */
+    public JSONObject data(String api, int ver, String method, JSONObject d, boolean secret) throws IOException {
+        if (secret) try { needTls(); return data(api, ver, method, d, false); } finally { safe.remove(); }
+        cgi(api); JSONObject i; synchronized (this) { i = info.optJSONObject(api); }
+        boolean json = i != null && "JSON".equals(i.optString("requestFormat")); Map<String, String> p = new LinkedHashMap<String, String>();
+        for (Iterator<String> k = d.keys(); k.hasNext(); ) { String n = k.next(); Object v = d.opt(n); p.put(n, v instanceof String && json ? JSONObject.quote((String) v) : String.valueOf(v)); }
+        return call(api, ver, method, p);
+    }
+    /** One file of a form: small enough to be kept in memory, unlike the uploads to File Station. */
+    public static final class Part {
+        final String field, name, type; final byte[] data;
+        public Part(String field, String name, String type, byte[] data) { this.field = field; this.name = name.replaceAll("[\\r\\n\"\\\\/]", "_"); this.type = type; this.data = data; }
+    }
+    /** A call with files. Most APIs want the envelope in the address, Download Station wants it in the form. */
+    public JSONObject form(String api, int ver, String method, boolean inUrl, Map<String, String> fields, Part... parts) throws IOException {
+        for (int i = 0; ; i++) {
+            String s = sid; if (s == null) { renew(null); s = sid; } cgi(api); String at = way();
+            try { return form1(s, api, ver, method, inUrl, fields, parts); }
+            catch (ApiError e) { if (i > 1 || !(expired(e) || (i == 0 && e.code == 105))) throw e; renew(s); }
+            catch (IOException e) { if (i > 1 || !left(e, at)) throw e; }
+        }
+    }
+    private JSONObject form1(String s, String api, int ver, String method, boolean inUrl, Map<String, String> fields, Part... parts) throws IOException {
+        String bd = "----Polka" + Long.toHexString(System.nanoTime()) + Long.toHexString(new Random().nextLong()), url = "/webapi/" + cgi(api);
+        Map<String, String> f = new LinkedHashMap<String, String>(); ver = fit(api, ver);
+        if (inUrl) { url += "?api=" + api + "&version=" + ver + "&method=" + method + "&_sid=" + enc(s); if (token != null) url += "&SynoToken=" + enc(token); }
+        else { f.put("api", api); f.put("version", String.valueOf(ver)); f.put("method", method); f.put("_sid", s); }
+        f.putAll(fields); ByteArrayOutputStream o = new ByteArrayOutputStream();
+        for (Map.Entry<String, String> e : f.entrySet()) o.write(("--" + bd + "\r\nContent-Disposition: form-data; name=\"" + e.getKey() + "\"\r\n\r\n" + e.getValue() + "\r\n").getBytes("UTF-8"));
+        for (Part x : parts) if (x != null) {
+            o.write(("--" + bd + "\r\nContent-Disposition: form-data; name=\"" + x.field + "\"; filename=\"" + x.name + "\"\r\nContent-Type: " + x.type + "\r\n\r\n").getBytes("UTF-8")); o.write(x.data); o.write("\r\n".getBytes("UTF-8"));
+        }
+        o.write(("--" + bd + "--\r\n").getBytes("UTF-8"));
+        HttpURLConnection c = conn(url);
+        try { c.setRequestMethod("POST"); c.setDoOutput(true); c.setReadTimeout(300000); c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + bd); c.setFixedLengthStreamingMode(o.size()); OutputStream w = c.getOutputStream(); o.writeTo(w); w.close(); return parse(c, api); }
+        catch (IOException e) { c.disconnect(); throw map(e); }
+    }
+    public void importCert(byte[] key, byte[] cert, byte[] inter, String id, String desc, boolean def) throws IOException {
+        try { needTls(); Map<String, String> f = new LinkedHashMap<String, String>(); f.put("id", id); f.put("desc", desc.replaceAll("[\\r\\n]", " ")); f.put("as_default", def ? "true" : "");
+        String t = "application/x-x509-ca-cert"; form("SYNO.Core.Certificate", 1, "import", true, f, new Part("key", "key.pem", t, key), new Part("cert", "cert.pem", t, cert), inter == null ? null : new Part("inter_cert", "inter_cert.pem", t, inter)); } finally { safe.remove(); }
+    }
+    /** Adds a file to a note together with its new text. ref is the mark of a picture inside the text, null for a plain attachment. */
+    public JSONObject noteAttach(JSONObject d, String name, String type, byte[] data, String ref) throws IOException {
+        try {
+            JSONObject a = new JSONObject().put("action", "create").put("format", "raw").put("name", "file0").put("source", name); if (ref != null) a.put("ref", ref).put("rotate", true);
+            Map<String, String> f = new LinkedHashMap<String, String>();
+            for (Iterator<String> k = d.keys(); k.hasNext(); ) { String n = k.next(); Object v = d.opt(n); f.put(n, v instanceof String ? JSONObject.quote((String) v) : String.valueOf(v)); }
+            f.put("attachment", new JSONArray().put(a).toString());
+            return form("SYNO.NoteStation.Note", 3, "set", true, f, new Part("file0", name, type, data));
+        } catch (JSONException e) { throw new IOException(e); }
+    }
+    public void noteFile(String note, String file, OutputStream out, Progress pr) throws IOException {
+        Map<String, String> p = new LinkedHashMap<String, String>(); p.put("object_id", JSONObject.quote(note)); p.put("file_id", JSONObject.quote(file)); p.put("format", JSONObject.quote("raw"));
+        save("SYNO.NoteStation.Note", 3, p, out, pr);
+    }
+    /** MD5 of a file, counted by the NAS itself. */
+    public String md5(String path) throws IOException {
+        Map<String, String> p = new LinkedHashMap<String, String>(); p.put("file_path", JSONObject.quote(path));
+        String id = JSONObject.quote(call("SYNO.FileStation.MD5", 2, "start", p).optString("taskid")); p.clear(); p.put("taskid", id);
+        for (int i = 0; i < 1200; i++) {
+            JSONObject r = call("SYNO.FileStation.MD5", 2, "status", p); if (r.optBoolean("finished")) return r.optString("md5", "").toLowerCase(Locale.ROOT);
+            try { Thread.sleep(i < 10 ? 60 : 400); } catch (InterruptedException e) { throw new InterruptedIOException(); }
+        }
+        throw new SocketTimeoutException();
+    }
+
+    /** Whether the file on the NAS already is what we were about to send: the answer to an upload may be lost although the file has arrived. */
+    public boolean same(String path, String md5) throws IOException { try { return md5 != null && md5.equalsIgnoreCase(md5(path)); } catch (ApiError e) { return false; } }
+
+    /** Opens a binary response (thumbnail or download); DSM reports errors as JSON instead. */
+    public HttpURLConnection open(String api, int ver, String method, Map<String, String> params) throws IOException {
+        return open(api, ver, method, params, null);
+    }
+    public HttpURLConnection open(String api, int ver, String method, Map<String, String> params, String range) throws IOException {
+        for (int i = 0; ; i++) {
+            String s = sid;
+            if (s == null) { renew(null); s = sid; }
+            String path = cgi(api), at = way(); StringBuilder q = new StringBuilder("/webapi/" + path + "?api=" + api + "&version=" + fit(api, ver) + "&method=" + method);
+            for (Map.Entry<String, String> e : params.entrySet()) q.append('&').append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+            q.append("&_sid=").append(enc(s));
+            HttpURLConnection c = conn(q.toString());
+            if (range != null) { c.setRequestProperty("Range", range); c.setRequestProperty("Accept-Encoding", "identity"); }
+            boolean small = api.contains("Thumb"); if (small) track(c);
+            try {
+                if (range == null || c.getResponseCode() != 206) okHttp(c);
+                String t = c.getContentType();
+                // A real .json file is sent with a Content-Disposition header, an API error is not.
+                if (t != null && (t.contains("json") || t.startsWith("text/plain")) && c.getHeaderField("Content-Disposition") == null) {
+                    parse(c, api); throw new IOException("NOT_DSM");
+                }
+                return c;
+            } catch (ApiError e) { if (i > 1 || !expired(e)) throw e; renew(s); }
+            catch (IOException e) { c.disconnect(); if (i > 1 || !left(e, at)) throw map(e); }
+            finally { if (small) done(c); }
+        }
+    }
+
+    static Map<String, String> fileParams(String path) {
+        Map<String, String> p = new LinkedHashMap<String, String>();
+        p.put("path", new JSONArray().put(path).toString()); p.put("mode", "download"); return p;
+    }
+    static Map<String, String> photoParams(long unit, String key) {
+        Map<String, String> p = new LinkedHashMap<String, String>();
+        p.put("unit_id", "[" + unit + "]"); if (key != null && key.length() > 0) p.put("cache_key", JSONObject.quote(key)); return p;
+    }
+    public void download(String path, OutputStream out, Progress pr) throws IOException { save("SYNO.FileStation.Download", 2, fileParams(path), out, pr); }
+    /** space is SYNO.Foto (personal) or SYNO.FotoTeam (shared). */
+    public void downloadPhoto(String space, long unit, String key, OutputStream out, Progress pr) throws IOException {
+        save(space + ".Download", 1, photoParams(unit, key), out, pr);
+    }
+    private void save(String api, int ver, Map<String, String> p, OutputStream out, Progress pr) throws IOException {
+        HttpURLConnection c = open(api, ver, "download", p);
+        try {
+            InputStream in = c.getInputStream(); byte[] b = new byte[65536]; int n; long d = 0;
+            String cl = c.getHeaderField("Content-Length"); long want = cl == null ? -1 : Long.parseLong(cl);
+            while ((n = in.read(b)) > 0) { out.write(b, 0, n); d += n; pr.at(d); }
+            if (want >= 0 && d != want) throw new EOFException("short download");
+        } finally { c.disconnect(); }
+    }
+
+    /** Where a download goes: how much of it is already there, and a way to write on or from the start. */
+    interface Target { long have() throws IOException; OutputStream open(boolean on) throws IOException; String stamp(); void stamp(String s); }
+    /** Goes on from the bytes that are already there, if the NAS still has the same file. */
+    void resume(String api, int ver, Map<String, String> p, Target part, long size, Progress pr) throws IOException {
+        long from = size > 0 && part.stamp() != null ? part.have() : 0; if (from > size) from = 0; HttpURLConnection c = null;
+        if (from > 0) try {
+            long ask = Math.min(from, size - 1); c = open(api, ver, "download", p, "bytes=" + ask + "-"); String r = String.valueOf(c.getHeaderField("Content-Range")).trim();
+            if (c.getResponseCode() != 206 || !r.startsWith("bytes " + ask + "-") || !r.endsWith("/" + size) || !stampOf(c, size).equals(part.stamp())) { c.disconnect(); c = null; from = 0; } else if (from == size) { c.disconnect(); pr.at(size); return; }
+        } catch (IOException e) { if (!String.valueOf(e.getMessage()).startsWith("HTTP 416")) throw e; c = null; from = 0; }
+        if (c == null) { c = open(api, ver, "download", p); part.stamp(stampOf(c, size)); }
+        try {
+            OutputStream out = part.open(from > 0);
+            try { InputStream in = c.getInputStream(); byte[] b = new byte[65536]; int n; long d = from; String cl = c.getHeaderField("Content-Length"); long want = cl == null ? -1 : from + Long.parseLong(cl); pr.at(d);
+                while ((n = in.read(b)) > 0) { out.write(b, 0, n); d += n; pr.at(d); } if (want >= 0 && d != want) throw new EOFException("short download"); } finally { out.close(); }
+        } finally { c.disconnect(); }
+    }
+    private static String stampOf(HttpURLConnection c, long size) { String e = c.getHeaderField("ETag"), l = c.getHeaderField("Last-Modified"); return size + "|" + (e == null ? "" : e) + "|" + (l == null ? "" : l); }
+
+    /** One piece of a file. Returns the name under which the NAS keeps what has come so far, or null if it does not say. */
+    String slice(String folder, String name, long size, long mtime, String tmp, final byte[] b, final int n, boolean last, Progress pr) throws IOException {
+        Map<String, String> p = new LinkedHashMap<String, String>(), h = new LinkedHashMap<String, String>(); p.put("path", folder); p.put("create_parents", "true"); p.put("overwrite", "true"); if (mtime > 0) p.put("mtime", String.valueOf(mtime));
+        h.put("X-TYPE-NAME", "SLICEUPLOAD"); h.put("X-FILE-SIZE", String.valueOf(size)); h.put("X-FILE-CHUNK-END", String.valueOf(last)); if (tmp != null) h.put("X-TMP-FILE", tmp);
+        for (int i = 0; ; i++) { String s = sid; if (s == null) { renew(null); s = sid; } cgi("SYNO.FileStation.Upload"); String at = way();
+            try { JSONObject r = send1(s, "SYNO.FileStation.Upload", 2, true, p, name, n, new Source() { public InputStream open() { return new ByteArrayInputStream(b, 0, n); } }, pr, h); String t = r.optString("tmpfile", r.optString("tmp_file", "")); return t.matches("[\\x21-\\x7e]{1,512}") ? t : null; }
+            catch (ApiError e) { if (i > 1 || !expired(e)) throw e; renew(s); } // refused, so nothing was added; after a broken connection it is the caller who decides
+            catch (IOException e) { left(e, at); throw e; } }
+    }
+
+    /** Returns false when DSM skipped the file because the name is taken. */
+    public boolean upload(String folder, String name, long size, long mtime, boolean overwrite, Source src, Progress pr) throws IOException {
+        Map<String, String> p = new LinkedHashMap<String, String>();
+        p.put("path", folder); p.put("create_parents", "true"); p.put("overwrite", String.valueOf(overwrite));
+        if (mtime > 0) p.put("mtime", String.valueOf(mtime));
+        return !send("SYNO.FileStation.Upload", 2, true, p, name, size, src, pr).optBoolean("blSkip");
+    }
+    /** Puts a picture into Synology Photos. Returns false when Photos already had a file with this name there. */
+    public boolean uploadPhoto(String space, String name, long size, long mtime, String duplicate, Source src, Progress pr) throws IOException { return !"ignore".equals(photo(space, name, size, mtime, duplicate, src, pr).optString("action")); }
+    /** The same for the backup. Cameras start their numbers again, so a taken name may belong to another picture: then ours goes in beside it. */
+    public boolean backupPhoto(String space, String name, long size, long mtime, Source src, Progress pr) throws IOException {
+        JSONObject r = photo(space, name, size, mtime, "ignore", src, pr); if (!"ignore".equals(r.optString("action"))) return true;
+        long id = r.optLong("id"), have = -1; if (id <= 0) return false;
+        try { Map<String, String> p = new LinkedHashMap<String, String>(); p.put("id", "[" + id + "]"); JSONArray l = call(space + ".Browse.Item", 1, "get", p).optJSONArray("list"); JSONObject o = l == null ? null : l.optJSONObject(0); if (o != null && name.equalsIgnoreCase(o.optString("filename"))) have = o.optLong("filesize", -1); } catch (ApiError e) { return false; }
+        if (have <= 0 || have == size) return false;
+        photo(space, name, size, mtime, "rename", src, pr); return true;
+    }
+    private JSONObject photo(String space, String name, long size, long mtime, String duplicate, Source src, Progress pr) throws IOException {
+        Map<String, String> p = new LinkedHashMap<String, String>();
+        p.put("name", JSONObject.quote(name)); p.put("duplicate", JSONObject.quote(duplicate)); p.put("folder", "[\"PhotoLibrary\"]");
+        if (mtime > 0) p.put("mtime", String.valueOf(mtime / 1000));
+        return send(space + ".Upload.Item", 1, false, p, name, size, src, pr);
+    }
+    private JSONObject send(String api, int ver, boolean query, Map<String, String> p, String name, long size, Source src, Progress pr) throws IOException {
+        for (int i = 0; ; i++) {
+            String s = sid;
+            if (s == null) { renew(null); s = sid; }
+            cgi(api); String at = way();
+            try { return send1(s, api, ver, query, p, name, size, src, pr); }
+            catch (ApiError e) { if (i > 1 || !expired(e)) throw e; renew(s); }
+            catch (IOException e) { if (i > 1 || !left(e, at)) throw e; }
+        }
+    }
+    private JSONObject send1(String s, String api, int ver, boolean query, Map<String, String> fields, String name, long size, Source src, Progress pr) throws IOException { return send1(s, api, ver, query, fields, name, size, src, pr, Collections.<String, String>emptyMap()); }
+    private JSONObject send1(String s, String api, int ver, boolean query, Map<String, String> fields, String name, long size, Source src, Progress pr, Map<String, String> more) throws IOException {
+        String bd = "----Polka" + Long.toHexString(System.nanoTime()) + Long.toHexString(new Random().nextLong());
+        String url = "/webapi/" + cgi(api); ver = fit(api, ver);
+        Map<String, String> p = new LinkedHashMap<String, String>();
+        // File Station wants the call in the address, Photos wants it in the form.
+        if (query) url += "?api=" + api + "&version=" + ver + "&method=upload&_sid=" + enc(s);
+        else { p.put("api", api); p.put("version", String.valueOf(ver)); p.put("method", "upload"); }
+        p.putAll(fields);
+        StringBuilder h = new StringBuilder();
+        for (Map.Entry<String, String> e : p.entrySet())
+            h.append("--").append(bd).append("\r\nContent-Disposition: form-data; name=\"").append(e.getKey()).append("\"\r\n\r\n").append(e.getValue()).append("\r\n");
+        String safe = name.replace("\\", "_").replace("/", "_").replace("\"", "%22").replace("\r", "").replace("\n", "");
+        h.append("--").append(bd).append("\r\nContent-Disposition: form-data; name=\"file\"; filename=\"").append(safe)
+         .append("\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+        byte[] head = h.toString().getBytes("UTF-8"), tail = ("\r\n--" + bd + "--\r\n").getBytes("UTF-8");
+        HttpURLConnection c = conn(url);
+        InputStream in = null;
+        try {
+            in = src.open();
+            c.setRequestMethod("POST"); c.setDoOutput(true); c.setReadTimeout(300000);
+            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + bd); for (Map.Entry<String, String> e : more.entrySet()) c.setRequestProperty(e.getKey(), e.getValue());
+            c.setFixedLengthStreamingMode(head.length + size + tail.length);
+            OutputStream o = c.getOutputStream();
+            o.write(head);
+            byte[] b = new byte[65536]; int n; long d = 0;
+            while ((n = in.read(b)) > 0) {
+                d += n; if (d > size) throw new SizeError();
+                o.write(b, 0, n); pr.at(d);
+            }
+            if (d != size) throw new SizeError();
+            o.write(tail); o.close();
+            return parse(c, api);
+        } catch (IOException e) { c.disconnect(); throw map(e); }
+        finally { if (in != null) try { in.close(); } catch (IOException e) { } }
+    }
+
+    /** The file turned out to be a different length than its provider said. */
+    public static class SizeError extends IOException { }
+}

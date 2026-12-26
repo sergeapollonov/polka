@@ -1,0 +1,6 @@
+*.sh text eol=lf
+assets/highlight.js linguist-vendored
+assets/xterm.js linguist-vendored
+assets/xterm.css linguist-vendored
+assets/qr.js linguist-vendored
+assets/addon-fit.js linguist-vendored

@@ -1,0 +1,377 @@
+'use strict';
+/* Bridge: polkaNative.call(id, method, jsonArgs) -> __polka.res(id, ok, value); native events -> __polka.ev(name, value). */
+const pend = new Map(); let seq = 1;
+const native = (m, a = {}) => new Promise((ok, no0) => { const no = e => { if (LINKED.has(m) && comes(e)) lost(); no0(e); }; const id = seq++; pend.set(id, [ok, no]); polkaNative.call(id, m, JSON.stringify(a)); });
+const J = JSON.stringify;
+/* Faults that pass by themselves: no network, a NAS that is starting, the sign-in page of somebody's Wi-Fi in between. A refused password is not one of them. */
+const comes = e => /^(host|timeout|refused|net|busy|tls|cert:.*|redirect.*|notdsm|quick:(?!noid).*|auth:1\d\d)$/.test(String(e)), denied = e => /^auth:(?!1\d\d)/.test(String(e)), LINKED = new Set(['api', 'set']);
+const syno = (name, version, method, params = {}) => {
+  const p = {}; for (const k in params) if (params[k] !== undefined) p[k] = typeof params[k] === 'string' ? params[k] : J(params[k]);
+  return native('api', { api: 'SYNO.' + name, version, method, params: p });
+};
+const FS = (n, v, m, p) => syno('FileStation.' + n, v, m, p);
+
+/* ---- helpers ---- */
+const $ = s => document.querySelector(s);
+function h(tag, props, ...kids) { // text always goes in as text nodes: file names are untrusted
+  const e = document.createElement(tag); if (tag === 'button') e.type = 'button';
+  for (const k in props || {}) { const v = props[k]; if (v == null || v === false) continue;
+    if (k === 'on') for (const n in v) e.addEventListener(n, v[n]);
+    else if (k === 'style') for (const n in v) e.style.setProperty(n, v[n]);
+    else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c);
+  return e;
+}
+const P = { eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6', back:'M15 5l-7 7 7 7', search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l4.5 4.5', list:'M4 6h16M4 12h16M4 18h16', grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  text:'M4 7V5h16v2M12 5v14M9 19h6', more:'M12 5v.01M12 12v.01M12 19v.01', plus:'M12 5v14M5 12h14', up:'M12 19V6M6 11l6-6 6 6M5 21h14', down:'M12 4v13M6 12l6 6 6-6M5 21h14', check:'M5 12.5l4.5 4.5L19 7', x:'M6 6l12 12M18 6L6 18',
+  sort:'M7 5v14M4 16l3 3 3-3M14 7h7M14 12h5M14 17h3', folder:'M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', file:'M6 3h8l4 4v14H6zM14 3v4h4', photo:'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15 9v.01',
+  apps:'M8 3h11v13H8zM5 7v14h11', trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14', move:'M4 6h6l2 2h8v11H4zM9 13h6M13 11l2 2-2 2', copy:'M9 9h11v11H9zM5 15V4h11', edit:'M4 20l1-4L16 5l3 3L8 19z',
+  link:'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1', share:'M12 15V4M8 7l4-4 4 4M6 11H5v10h14V11h-1', open:'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', gear:'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', swap:'M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4', redo:'M20 5v5h-5M20 10a8 8 0 1 0 0 5', heart:'M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.500-7 10-7 10', nas:'M5 3h14v18H5zM9 7v7M12 7v7M15 7v7M8.500 18h.01', play:'M7 5l12 7-12 7z', minus:'M5 12h14', music:'M9 18V6l10-2v12M9 18a2.800 2.800 0 1 1-5.600 0 2.800 2.800 0 0 1 5.600 0M19 16a2.800 2.800 0 1 1-5.600 0 2.800 2.800 0 0 1 5.600 0M9 9.500l10-2', prev:'M18 5L8 12l10 7zM6 5v14', fwd:'M6 5l10 7-10 7zM18 5v14', pin:'M12 21s7-6.500 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12M12 6.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5', shield:'M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6z', album:'M4 8h16v12H4zM6 5h12M8 2.500h8', chev:'M7 10l5 5 5-5', next:'M9 6l6 6-6 6', pen:'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', home:'M4 11l8-7 8 7v9h-5v-6H9v6H4z', note:'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5', book:'M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM5 18a2 2 0 0 1 2-2h12M9 8h6', todo:'M4 4h16v16H4zM8 12l3 3 5-6', clip:'M19 11l-7.500 7.500a4 4 0 0 1-6-6L13 5a2.800 2.800 0 0 1 4 4l-7.500 7.500a1.300 1.300 0 0 1-2-2L14 8', undo:'M4 9h10a5 5 0 0 1 0 10H9M4 9l4-4M4 9l4 4', broom:'M14 3l-3 8M7 11h9l2 9H4zM8 20v-4M12 20v-4', cast:'M5 19v.01M5 12a7 7 0 0 1 7 7M5 5a14 14 0 0 1 14 14', pause:'M8 5v14M16 5v14', cpu:'M7 7h10v10H7zM10 10h4v4h-4zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4', cam:'M4 8h4l1.500-3h5L16 8h4v11H4zM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7', lock:'M6 11h12v10H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', phone:'M7 3h10v18H7zM11 18h2', bell:'M6 17V11a6 6 0 0 1 12 0v6l1.500 2h-15zM10 21h4', term:'M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M12.500 15H16', power:'M12 3v9M7 6.500a7.500 7.500 0 1 0 10 0', box:'M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8', users:'M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7M2.500 20c0-4 3-6 6.500-6s6.500 2 6.500 6M16 4.500a3.500 3.500 0 0 1 0 6M18.500 14.500c2 .8 3 2.500 3 5.500', log:'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4', ship:'M3 13h18l-2 6H5zM6 13V9h12v4M10 9V5h4v4', cloud:'M7 19a4.500 4.500 0 0 1-.5-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 19zM12 17v-6M9.500 13l2.500-2.500 2.500 2.500', info:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 11v5M12 8v.01' };
+function ic(n) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', P[n]); if (n === 'more') s.style.strokeWidth = 3.2; s.append(p); return s; }
+const ib = (n, label, fn) => h('button', { className: 'ib', 'aria-label': label, on: { click: fn } }, ic(n));
+const mem = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, /* False when the phone has no room for it. Copies of notes kept for reading give way first. */
+  set(k, v) { const s = J(v); try { localStorage.setItem(k, s); return true; } catch (e) {} try { Object.keys(localStorage).filter(x => /^nc:[^:]+:n:/.test(x) && x !== k).forEach(x => localStorage.removeItem(x)); localStorage.setItem(k, s); return true; } catch (e) { return false; } } };
+const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c;
+const files = n => n + ' ' + plural(n, 'файл', 'файла', 'файлов');
+const things = n => n + ' ' + plural(n, 'объект', 'объекта', 'объектов');
+function bytes(b) { if (b == null || b < 0) return ''; const u = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']; let i = 0; while (b >= 1024 && i < 4) { b /= 1024; i++; } return (i && b < 10 ? b.toFixed(1) : Math.round(b)).toString().replace('.', ',') + ' ' + u[i]; }
+const MON = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'], MONT = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+function when(ms) { if (!(ms > 0)) return ''; const d = new Date(ms), n = new Date(), t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  if (d.toDateString() === n.toDateString()) return 'сегодня, ' + t;
+  return d.getDate() + ' ' + MON[d.getMonth()] + (d.getFullYear() === n.getFullYear() ? ', ' + t : ' ' + d.getFullYear()); }
+const base = p => p.slice(p.lastIndexOf('/') + 1), dirOf = p => p.slice(0, p.lastIndexOf('/'));
+const ext = n => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1).toLowerCase() : ''; };
+const KINDS = { img: ['Фото', 'jpg jpeg png gif webp heic heif bmp tif tiff svg dng raw cr2 nef arw avif'], vid: ['Видео', 'mp4 mkv avi mov m4v webm ts m2ts wmv flv 3gp mpg mpeg'],
+  doc: ['Документы', 'doc docx odt rtf txt md pages epub fb2 djvu ppt pptx odp log'], sheetc: ['Таблицы', 'xls xlsx ods csv tsv numbers'], pdf: ['PDF', 'pdf'], aud: ['Музыка', 'mp3 flac wav ogg m4a aac opus wma ape'], zip: ['Архивы', 'zip rar 7z tar gz bz2 xz zst iso'] };
+const kmap = {}; for (const k in KINDS) KINDS[k][1].split(' ').forEach(e => kmap[e] = k);
+const kind = f => f.dir ? 'dir' : kmap[ext(f.name)] || ((f.mime || '').startsWith('image/') ? 'img' : (f.mime || '').startsWith('video/') ? 'vid' : 'other');
+const kindName = k => k === 'dir' ? 'Папки' : KINDS[k] ? KINDS[k][0] : 'Прочее';
+
+const E_AUTH = { 400: 'Неверный логин или пароль.', 401: 'Учётная запись отключена.', 402: 'Этой учётной записи закрыт доступ к File Station.', 403: 'Нужен код двухфакторной проверки.', 404: 'Код не подошёл. Введите новый.', 406: 'Администратор требует включить двухфакторную проверку. Сделайте это в DSM.', 407: 'NAS заблокировал этот IP-адрес после неудачных попыток входа. Снимите блокировку в DSM: «Безопасность», «Защита».', 408: 'Срок действия пароля истёк. Смените его в DSM.', 409: 'Срок действия пароля истёк. Смените его в DSM.', 410: 'Нужно сменить пароль в DSM.' };
+const E_FS = { 150: 'NAS видит, что запросы приходят с разных адресов, и не пускает. Обычно помогает войти заново. Если повторяется (VPN, два подключения сразу), включите в DSM: «Безопасность», «Повысить совместимость с браузерами, пропуская проверку IP».', 106: 'Сеанс истёк. Войдите заново.', 107: 'Сеанс прерван другим входом. Войдите заново.', 119: 'Сеанс истёк. Войдите заново.', 102: 'На этом NAS нет нужного пакета или службы.', 105: 'Недостаточно прав для этого действия.', 400: 'NAS не принял параметры запроса.', 402: 'NAS занят. Повторите чуть позже.', 407: 'Действие запрещено правами доступа.', 408: 'Файл или папка не найдены. Возможно, их переместили.', 411: 'Том доступен только для чтения.', 412: 'Слишком длинное имя файла.', 413: 'Слишком длинное имя для зашифрованной папки.', 414: 'Такое имя уже занято.', 415: 'Превышена квота диска.', 416: 'На NAS закончилось место.', 418: 'Недопустимое имя или путь.', 419: 'Недопустимое имя файла.', 421: 'Файл занят другой программой.', 1003: 'В папке назначения уже есть файл с таким именем.', 1100: 'Папку создать не удалось. Проверьте права и имя.', 1200: 'Переименовать не удалось. Проверьте права и имя.', 1805: 'Файл с таким именем уже есть.', 2001: 'Создано слишком много ссылок. Удалите старые в File Station.' };
+function err(e) { const s = String(e && e.message || e), i = s.indexOf(':'), c = i < 0 ? s : s.slice(0, i), v = i < 0 ? '' : s.slice(i + 1);
+  return ({ auth: E_AUTH[v] || 'Войти не удалось, код DSM ' + v + '.', dsm: E_FS[v] || 'NAS вернул ошибку ' + v + '.', cert: 'Сертификат NAS изменился. Выйдите и войдите снова, чтобы его проверить.', host: 'Адрес не найден. Проверьте имя и сеть.', timeout: 'NAS не отвечает. Проверьте сеть или VPN.',
+    refused: 'NAS не принимает подключение. Проверьте адрес и порт.', gone: 'Файл на телефоне больше недоступен. Выберите его заново.', tls: 'Не удалось установить защищённое соединение. Возможно, это порт для http.', redirect: 'NAS перенаправляет на другой адрес: ' + v + '. Укажите его.', busy: 'NAS сейчас занят или перезагружается. Подождите минуту.', quick: { noid: 'QuickConnect не знает такого ID. Проверьте его в DSM: «Внешний доступ», «QuickConnect».', none: 'NAS через QuickConnect не нашёлся. Проверьте, что QuickConnect включён в DSM.', ssh: 'Через ретранслятор QuickConnect терминал не работает. Нужна домашняя сеть, прямой адрес или VPN.' }[v] || 'QuickConnect ответил непонятно. Попробуйте позже.', notdsm: 'По этому адресу отвечает не DSM. Проверьте порт.', storage: 'На телефоне не хватает места.', paused: 'Ждём Wi-Fi или зарядку, как вы выбрали.', plain: 'Пароли и ключи отправляем только по https. Подключите NAS по адресу https.', bigkey: 'Файл слишком большой для ключа или сертификата.', lock: 'Проверка не пройдена.', nolock: 'Сначала включите на телефоне отпечаток или PIN-код.', lan: 'Подключите телефон к домашней сети Wi-Fi.', github: 'GitHub временно ограничил запросы. Повторите через час.', noarc: 'ARC Control не отвечает.', arcfile: 'Ответ пришёл в незнакомой форме. Обновите Полку.', tv: 'Телевизор отказался показывать, код ' + v + '. Возможно, он не знает этот формат.', notv: 'Видео с телефона на телевизор пока не идёт. Сначала загрузите его на NAS.', big: 'Файл слишком большой для этого действия.', notimage: 'Телефон не смог прочитать эту картинку.', permission: 'Нет доступа к фото телефона. Разрешите его в настройках приложения.', paired: 'Эта папка уже связана.', folder: 'Папка на телефоне недоступна.', many: 'Слишком много удалений сразу.', net: 'Соединение прервалось. Повторите попытку.' })[c] || 'Что-то пошло не так (' + s + ').'; }
+
+let tt; function toast(m) { $('#toast').replaceChildren(h('div', null, m)); clearTimeout(tt); tt = setTimeout(() => $('#toast').replaceChildren(), 3800); }
+
+/* ---- state ---- */
+const S = { signed: false, list: [], cur: '', url: '', user: '', name: '', backup: {}, tab: 'nas', path: '', items: [], load: null, fail: '', filter: '', q: null, found: null, sel: null, tr: [], act: 0, up: null, dark: false, scroll: {} };
+const DEF = { by: 'name', dir: 1 };
+const sortFor = p => mem.get('sort:' + p, null) || mem.get('sort', DEF);
+
+/* ---- sorting and grouping: the grouping always follows the sort ---- */
+const coll = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+const SORT = { name: ['Имя', 'от А до Я', 'от Я до А'], date: ['Дата', 'сначала старые', 'сначала новые'], size: ['Размер', 'сначала маленькие', 'сначала большие'], kind: ['Тип', 'от А до Я', 'от Я до А'] };
+const sortLabel = s => SORT[s.by][0] + ': ' + SORT[s.by][s.dir > 0 ? 1 : 2];
+function sorted(list, s) {
+  const key = { name: () => 0, date: (a, b) => a.mtime - b.mtime, size: (a, b) => a.size - b.size, kind: (a, b) => coll.compare(kindName(kind(a)), kindName(kind(b))) || coll.compare(ext(a.name), ext(b.name)) }[s.by];
+  return list.slice().sort((a, b) => (b.dir ? 1 : 0) - (a.dir ? 1 : 0) || (a.dir && s.by === 'size' ? 0 : s.dir * key(a, b)) || (s.by === 'name' ? s.dir : 1) * coll.compare(a.name, b.name));
+}
+function groupOf(f, s) {
+  if (s.by === 'name') return ''; if (f.dir) return 'Папки';
+  if (s.by === 'kind') return kindName(kind(f));
+  if (s.by === 'size') return f.size < 0 ? 'Размер неизвестен' : f.size >= 2 ** 30 ? 'Больше 1 ГБ' : f.size >= 1e8 ? 'От 100 МБ до 1 ГБ' : f.size >= 1e7 ? 'От 10 до 100 МБ' : f.size >= 2 ** 20 ? 'От 1 до 10 МБ' : 'Меньше 1 МБ';
+  if (!(f.mtime > 0)) return 'Дата неизвестна';
+  const d = new Date(f.mtime), n = new Date(), day = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  return day <= 0 ? 'Сегодня' : day === 1 ? 'Вчера' : day < 7 ? 'На этой неделе' : MONT[d.getMonth()] + (d.getFullYear() === n.getFullYear() ? '' : ' ' + d.getFullYear());
+}
+
+/* ---- shared list ---- */
+const pdfPic = (f, big) => '/pdf?s=' + (big ? 'large' : 'small') + '&t=' + f.mtime + '&n=' + f.size + '&p=' + encodeURIComponent(f.path);
+const pdfQ = []; let pdfBusy = false;
+const pdfNext = () => { if (pdfBusy) return; let i; while ((i = pdfQ.shift()) && !i.isConnected); if (!i) return; pdfBusy = true; const end = () => { pdfBusy = false; pdfNext(); }; i.addEventListener('load', end, { once: true }); i.addEventListener('error', end, { once: true }); i.src = i._src; };
+const pdfIo = new IntersectionObserver(es => { es.forEach(e => { const i = e.target, k = pdfQ.indexOf(i); if (e.isIntersecting) { if (!i.src && k < 0) pdfQ.push(i); } else if (k >= 0) pdfQ.splice(k, 1); }); pdfNext(); });
+function glyph(f) {
+  const g = h('span', { className: 'gl' }), k = kind(f);
+  if (f.dir) g.append(h('span', { className: 'dir' }));
+  else { g.append(h('span', { className: 'leaf', style: { '--c': 'var(--' + k + ')' } }, ext(f.name).slice(0, 4)));
+    if ((k === 'img' || k === 'vid' || k === 'pdf' && f.path && f.size > 0 && !f.off) && (f.id || f.path)) { const i = h('img', { alt: '', loading: 'lazy', on: { error: () => i.remove() } });
+      if (k === 'pdf') { i.removeAttribute('loading'); i.style.opacity = 0; i._src = pdfPic(f); i.addEventListener('load', () => { i.style.opacity = 1; }); pdfIo.observe(i); } else i.src = f.id ? '/local?id=' + f.id : '/thumb?s=small&t=' + f.mtime + '&p=' + encodeURIComponent(f.path); g.append(i); if (k === 'vid') g.append(h('span', { className: 'pl' }, ic('play'))); } }
+  return g;
+}
+const tick = on => h('span', { className: 'tick' + (on ? ' on' : '') }, ic('check'));
+let held = false; // a long press redraws the list under the finger, so the click that follows must be ignored wherever it lands
+document.addEventListener('pointerdown', () => { held = false; }, true);
+/* o: sort, grid, key(f), sel (Set or null), tap(f), hold(f), more(f), sub(f) */
+function drawList(list, o) {
+  const box = h('div'); let at = 0, last = null, wrap = box; const max = list.reduce((m, f) => f.dir ? m : Math.max(m, f.size), 1), count = {}; let boxed = false;
+  list.forEach(f => { const g = groupOf(f, o.sort); count[g] = (count[g] || 0) + 1; });
+  const end = h('div', { className: 'pad' });
+  const one = f => {
+    const on = o.sel && o.sel.has(o.key(f)); let timer, x, y;
+    const press = { pointerdown(e) { if (!o.hold) return; x = e.clientX; y = e.clientY; timer = setTimeout(() => { held = true; o.hold(f); }, 450); },
+      pointermove(e) { if (Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 10) clearTimeout(timer); }, pointerup() { clearTimeout(timer); }, pointercancel() { clearTimeout(timer); }, contextmenu(e) { e.preventDefault(); if (e.pointerType === 'mouse' && o.more && !o.sel) { clearTimeout(timer); o.more(f); } }, dblclick() { if (o.open) o.open(f); },
+      click() { if (held) { held = false; return; } o.tap(f); }, keydown(e) { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); o.tap(f); } } };
+    const meta = o.sub ? o.sub(f) : [f.dir ? '' : h('b', null, bytes(f.size)), when(f.mtime)];
+    const p = { role: o.sel ? 'checkbox' : 'button', tabIndex: 0, 'aria-label': f.name + (f.dir ? ', папка' : ', ' + bytes(f.size)), 'aria-checked': o.sel ? String(!!on) : null, on: press, 'data-k': o.key(f) };
+    if (o.grid) return h('div', { ...p, className: 'cell' + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, f.dir ? '' : bytes(f.size)), o.sel && tick(on));
+    if (f.dir && !o.sub) return h('div', { ...p, className: 'box' + (on ? ' sel' : '') }, h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, !f.off && offOf(f.path) ? 'На телефоне' : when(f.mtime).split(',')[0])), o.sel ? tick(on) : o.more && h('button', { className: 'ib', 'aria-label': 'Действия: ' + f.name, on: { click: e => { e.stopPropagation(); o.more(f); }, pointerdown: e => e.stopPropagation() } }, ic('more')));
+    return h('div', { ...p, className: 'row' + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, meta),
+      o.sort.by === 'size' && !f.dir && f.size / max >= 0.01 && h('span', { className: 'weigh', style: { width: Math.max(1, f.size / max * 100) + '%' } })),
+      o.sel ? tick(on) : o.more && h('button', { className: 'ib', 'aria-label': 'Действия: ' + f.name, on: { click: e => { e.stopPropagation(); o.more(f); }, pointerdown: e => e.stopPropagation() } }, ic('more')));
+  };
+  const more = n => { const stop = Math.min(list.length, at + n);
+    for (; at < stop; at++) { const f = list[at], g = groupOf(f, o.sort);
+      const b = !!f.dir && !o.grid && !o.sub; if (g !== last || b !== boxed) { const same = g === last; boxed = b; last = g; if (g && !same) box.append(h('div', { className: 'group' }, g, h('span', null, count[g]))); wrap = box; if (b) box.append(wrap = h('div', { className: 'boxes' })); if (o.grid) box.append(wrap = h('div', { className: 'grid' })); }
+      wrap.append(one(f)); } };
+  more(120);
+  const root = h('div', null, box, end);
+  if (at < list.length) { const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { more(200); if (at >= list.length) io.disconnect(); } }, { rootMargin: '1500px' }); io.observe(end); }
+  root.fill = n => more(Math.max(0, n - at)); return root;
+}
+
+/* ---- sheets (a stack, so the Back button closes the top one) ---- */
+const layers = [];
+/* ---- room on the screen: a rail and two panes when there is width for them ---- */
+const D = { wide: false, low: false, fold: false, desk: false, rail: 0, split: 0, tall: {} };
+const wide = () => D.wide, SIDES = ['files', 'notes', 'transfers'];
+function measure() { const W = innerWidth, r = document.documentElement; D.tall[W] = Math.max(D.tall[W] || 0, innerHeight); const H = D.tall[W]; // the keyboard takes height away, which must not change the layout
+  const was = D.key; D.wide = W >= 600; D.low = D.wide && H < 480; D.fold = D.wide && !D.low && W < 1100 && W / H > .78 && W / H < 1.3; D.desk = W >= 1000 && !D.low && !D.fold; D.rail = D.low ? 68 : 88;
+  D.split = Math.round(D.fold ? W / 2 : D.low ? D.rail + (W - D.rail) * .46 : D.desk && S.tab === 'files' && !S.up && W2.on ? D.rail + (W - D.rail) / 2 : D.desk && S.tab === 'files' && !S.up ? W - 400 : D.rail + Math.min((W - D.rail) * .5, Math.max(340, (W - D.rail) * .42))); // on a foldable the panes meet exactly at the hinge
+  for (const k of ['wide', 'low', 'fold', 'desk']) r.classList.toggle(k, D[k]); r.style.setProperty('--rail', D.wide ? D.rail + 'px' : '0px'); r.style.setProperty('--split', D.wide ? D.split + 'px' : '0px'); D.key = [D.wide, D.low, D.fold, D.desk].join(); return was !== D.key; }
+let from = null; // the page the last touch was on: it decides whether a new page opens over it or takes the right pane
+const pageOf = e => { const s = e && e.closest && e.closest('.shade'); if (s) return s._from; const p = e && e.closest && e.closest('.spage,.tpage'); return p ? layers.find(l => l.el === p || l.page === p) || null : null; };
+['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, e => { from = pageOf(e.target); }, true));
+/* Closes everything above the given depth. False when a page wants to ask first (unsaved scans): its question is then on the screen. */
+function shut(k) { while (layers.length > k) { const l = layers[layers.length - 1]; l.close(); if (layers.includes(l)) return false; } return true; }
+function dock(api) { if (D.wide) shut((from ? layers.indexOf(from) : -1) + 1); layers.push(api); }
+const closeAll = () => shut(0);
+function sheet(build, onclose) {
+  const box = h('div', { className: 'sh', role: 'dialog', 'aria-modal': 'true' }), body = h('div', { className: 'shb' }), grip = h('div', { className: 'grip', 'aria-hidden': 'true' }); box.append(grip, body);
+  const shade = h('div', { _from: null, className: 'shade', on: { click: e => { if (e.target === shade) api.close(); } } }, box);
+  const api = { box: body, el: shade, close(v) { const i = layers.indexOf(api); if (i < 0) return; layers.splice(i, 1); shade.classList.add('bye'); setTimeout(() => shade.remove(), 170); if (onclose) onclose(v); }, set(...k) { body.replaceChildren(...k.flat(Infinity).filter(Boolean)); } };
+  let y0 = null, dy = 0; // drag the grip down to dismiss
+  grip.addEventListener('pointerdown', e => { y0 = e.clientY; dy = 0; grip.setPointerCapture(e.pointerId); });
+  grip.addEventListener('pointermove', e => { if (y0 != null) { dy = Math.max(0, e.clientY - y0); box.style.transform = 'translateY(' + dy + 'px)'; } });
+  const up = () => { if (y0 == null) return; y0 = null; if (dy > 90) api.close(); else box.style.transform = ''; }; grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+  $('#toast').replaceChildren(); shade._from = from; layers.push(api); $('#layer').append(shade); build(api); return api;
+}
+const opt = (icon, name, sub, fn, cls = '') => h('button', { className: 'opt ' + cls, on: { click: fn } }, icon && ic(icon), h('span', null, name, sub && h('small', null, sub)));
+const ask = (title, text, go, cls = 'go') => new Promise(r => sheet(s => s.set(h('h2', null, title), text && h('p', null, text), h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => s.close(false) } }, 'Отмена'), h('button', { className: 'btn ' + cls, on: { click: () => s.close(true) } }, go))), v => r(!!v)));
+const askName = (title, value, go) => new Promise(r => sheet(s => {
+  const i = h('input', { value, autocapitalize: 'off', 'aria-label': 'Имя' }), bad = h('div', { className: 'warn bad', hidden: true });
+  const ok = () => { const v = i.value.trim(); if (!v || /[\\/:*?"<>|]/.test(v)) { bad.textContent = v ? 'Уберите из имени символы \\ / : * ? " < > |' : 'Введите имя.'; bad.hidden = false; return; } s.close(v); };
+  s.set(h('h2', null, title), h('form', { on: { submit: e => { e.preventDefault(); ok(); } } }, h('label', { className: 'f' }, 'Имя', i), bad, h('div', { className: 'btns' }, h('button', { type: 'button', className: 'btn', on: { click: () => s.close() } }, 'Отмена'), h('button', { type: 'submit', className: 'btn go' }, go))));
+  i.focus(); const d = value.lastIndexOf('.'); i.setSelectionRange(0, d > 0 ? d : value.length);
+}, v => r(v || null)));
+function sortSheet(cur, apply, perFolder) {
+  sheet(s => { const draw = () => s.set(h('h2', null, 'Сортировка'),
+    Object.keys(SORT).map(k => h('button', { className: 'opt' + (cur.by === k ? ' on' : ''), 'aria-pressed': String(cur.by === k), on: { click: () => { cur = { by: k, dir: k === 'date' || k === 'size' ? -1 : 1 }; apply(cur); draw(); } } }, h('span', null, SORT[k][0]), cur.by === k && ic('check'))),
+    h('div', { className: 'seg' }, [1, -1].map(d => h('button', { className: cur.dir === d ? 'on' : '', 'aria-pressed': String(cur.dir === d), on: { click: () => { cur = { ...cur, dir: d }; apply(cur); draw(); } } }, SORT[cur.by][d > 0 ? 1 : 2]))),
+    perFolder && h('button', { className: 'opt', on: { click: () => { perFolder(cur); s.close(); toast('Теперь так сортируются все папки'); } } }, h('span', null, 'Применить ко всем папкам', h('small', null, 'Иначе порядок запомнится только для этой'))),
+    h('button', { className: 'btn go wide', on: { click: () => s.close() } }, 'Готово')); draw(); });
+}
+
+/* ---- DSM operations ---- */
+const row = f => ({ path: f.path, name: f.name, dir: !!f.isdir, size: f.additional && f.additional.size || 0, mtime: (f.additional && f.additional.time && f.additional.time.mtime || 0) * 1000, vol: f.additional && f.additional.volume_status });
+async function listDir(p) {
+  if (!p) return (await FS('List', 2, 'list_share', { additional: ['time', 'volume_status'] })).shares.map(row);
+  return (await FS('List', 2, 'list', { folder_path: J(p), limit: 0, additional: ['size', 'time'] })).files.map(row);
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function task(name, ver, params, title, secret) { // long server-side jobs: copy, move, delete
+  const t = await (secret ? fsSafe : FS)(name, ver, 'start', params), id = J(t.taskid); let s, bar, stopped = false, d = {}, miss = 0;
+  const timer = setTimeout(() => { s = sheet(x => x.set(h('h2', null, title), h('div', { className: 'bar' }, bar = h('i', { style: { width: '0%' } })), h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => { stopped = true; } } }, 'Остановить'), h('button', { className: 'btn', on: { click: () => x.close() } }, 'Свернуть')))); }, 700);
+  try { for (;;) { if (stopped) { await FS(name, ver, 'stop', { taskid: id }); toast('Остановлено'); return false; }
+    try { d = await FS(name, ver, 'status', { taskid: id }); miss = 0; } catch (e) { if (!NETERR.includes(e) || ++miss > 20) throw e; await wait(2000); continue; } // the NAS goes on working while the phone changes networks
+    if (d.error) throw 'dsm:' + (d.error.code || d.error); if (d.finished) return true;
+    if (bar) bar.style.width = Math.max(0, d.progress || 0) * 100 + '%'; await wait(400); } }
+  finally { clearTimeout(timer); if (s) s.close(); }
+}
+let loadId = 0, slide = '';
+async function go(p, keep) {
+  if (!keep && p !== S.path) slide = p.startsWith(S.path) ? 'fwd' : 'rew';
+  if (!keep) { const l = $('#list'); if (l) S.scroll[S.path] = l.scrollTop; S.filter = ''; S.items = []; }
+  S.look = null; S.off = false; S.fnet = false; S.path = p; S.sel = null; S.q = null; S.found = null; S.fail = ''; S.load = !keep; const my = ++loadId; draw();
+  try { const l = await listDir(p); if (my !== loadId) return; S.items = l; } catch (e) { if (my !== loadId) return; if (denied(e)) return drawLogin(err(e));
+    const o = comes(e) ? await offBrowse(p) : null; if (my !== loadId) return; S.fnet = comes(e); if (o) { S.items = o; S.off = true; S.load = false; return draw(); }
+    if (keep) toast(err(e)); else S.fail = err(e); }
+  S.load = false; draw();
+}
+const reload = () => go(S.path, true);
+const writable = () => !!S.path && !S.off;
+
+async function doDelete(l) {
+  const n = l.length === 1 ? '«' + l[0].name + '»' : things(l.length);
+  if (!await ask('Удалить ' + n + '?', 'Если для общей папки включена корзина DSM, файлы попадут туда. Если нет, восстановить их не получится.', 'Удалить', 'del')) return;
+  try { if (await task('Delete', 2, { path: l.map(f => f.path), recursive: true, accurate_progress: true }, 'Удаляем')) { toast('Удалено'); const o = favs(), n = o.filter(x => !(x.k === 'dir' || x.k === 'file') || !l.some(f => x.p === f.path || x.p.startsWith(f.path + '/'))); if (n.length < o.length) favSave(n); } } catch (e) { toast(err(e)); } reload();
+}
+async function doMove(l, move) {
+  const to = await chooseDir(move ? 'Куда переместить' : 'Куда скопировать', move ? 'Переместить сюда' : 'Скопировать сюда', S.path); if (to == null) return;
+  if (l.some(f => f.dir && (to + '/').startsWith(f.path + '/'))) return toast('Папку нельзя поместить в неё саму');
+  if (l.some(f => dirOf(f.path) === to)) return toast('Файлы уже лежат в этой папке');
+  try { const have = new Set((await listDir(to)).map(f => f.name.toLowerCase())), hit = l.filter(f => have.has(f.name.toLowerCase())); let over = false;
+    if (hit.length) { over = await ask('Такие имена уже есть', 'В папке назначения уже есть: ' + hit.slice(0, 3).map(f => f.name).join(', ') + (hit.length > 3 ? ' и ещё ' + (hit.length - 3) : '') + '.', 'Заменить', 'del'); if (!over) return; }
+    if (await task('CopyMove', 3, { path: l.map(f => f.path), dest_folder_path: J(to), overwrite: over, remove_src: move }, move ? 'Перемещаем' : 'Копируем')) toast((move ? 'Перемещено в «' : 'Скопировано в «') + base(to) + '»'), move && l.forEach(f => favMoved(f.path, to + '/' + f.name)); } catch (e) { toast(err(e)); }
+  reload();
+}
+async function doRename(f) { const n = await askName('Переименовать', f.name, 'Переименовать'); if (!n || n === f.name) return; try { await FS('Rename', 2, 'rename', { path: [f.path], name: [n] }); toast('Переименовано'); favMoved(f.path, dirOf(f.path) + '/' + n); } catch (e) { toast(err(e)); } reload(); }
+async function doMkdir(p) { const n = await askName('Новая папка', '', 'Создать'); if (!n) return null; try { await FS('CreateFolder', 2, 'create', { folder_path: [p], name: [n] }); toast('Папка создана'); return p + '/' + n; } catch (e) { toast(err(e)); return null; } }
+/* At home DSM may build the link from the home address, which is useless to anyone outside. */
+function outside(u) { try { const a = new URL(u), p = S.list.find(x => x.id === S.cur) || {}; if (p.home && a.hostname === new URL(p.home).hostname || /\.quickconnect\.(to|cn)$/i.test(a.hostname)) return new URL(p.url).origin + a.pathname + a.search; } catch (e) {} return u; }
+function doLink(f) {
+  let days = 7, pw = '';
+  sheet(s => { const btn = h('button', { className: 'btn go' }, 'Создать ссылку'), bad = h('div', { className: 'warn bad', role: 'alert', hidden: true }), draw = () => s.set(h('h2', null, 'Ссылка на «' + f.name + '»'), h('p', null, 'Откроется у любого, у кого есть ссылка и доступ к адресу NAS.'),
+    h('div', { className: 'seg' }, [[1, 'На день'], [7, 'На неделю'], [30, 'На месяц'], [0, 'Без срока']].map(([d, t]) => h('button', { className: d === days ? 'on' : '', on: { click: () => { days = d; draw(); } } }, t))),
+    h('label', { className: 'f' }, 'Пароль', h('input', { value: pw, maxLength: 16, autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: 'Можно оставить пустым', on: { input: e => pw = e.target.value.trim() } })), bad, h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => { s.close(); linksPage(); } } }, 'Все ссылки'), btn));
+    btn.onclick = async () => { btn.disabled = true; bad.hidden = true; const p = { path: J(f.path) }; if (days) { const d = new Date(Date.now() + days * 864e5); p.date_expired = J(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')); } if (pw) p.password = J(pw);
+      try { const l = (await (pw ? fsSafe : FS)('Sharing', 3, 'create', p)).links[0]; if (l.error) throw 'dsm:' + l.error; s.close(); linkReady(outside(l.url), pw); } catch (e) { btn.disabled = false; bad.textContent = err(e); bad.hidden = false; } }; draw(); });
+}
+const spec = f => f.space ? { space: f.space, unit: f.unit, key: f.key, name: f.name, size: f.size } : { path: f.path, name: f.name, dir: f.dir, size: f.size };
+const give = (m, l) => native(m, { items: l.map(spec) });
+const vlcOn = () => !!S.vlc && mem.get('vlc', true);
+const play = (f, at) => { if (PK.el) PK.el.pause(); return f.phone ? phoneDo(f, 'open') : native('play', { item: spec(f), vlc: vlcOn(), at: at || pkAt(f) }).catch(e => toast(err(e))); };
+async function doDownload(l) { await give('download', l); S.sel = null; toast(l.length === 1 ? 'Скачиваем «' + l[0].name + '»' : 'Скачиваем: ' + things(l.length)); draw(); }
+async function doOpen(f) { if (f.size > 2e8 && !await ask('Открыть «' + f.name + '»?', 'Сначала файл целиком скачается на телефон: ' + bytes(f.size) + '.', 'Скачать и открыть')) return; give('open', [f]); toast('Скачиваем «' + f.name + '», затем откроем'); }
+/* The right pane of the Files tab: the chosen file, or what the folder consists of. */
+function openIt(f) { const k = kind(f), l = sorted((S.found || S.items).filter(x => !S.filter || kind(x) === S.filter), sortFor(S.path)).filter(x => ['img', 'vid'].includes(kind(x))); if (k === 'img') return viewer(l.findIndex(x => x.path === f.path), { count: () => l.length, at: n => l[n], need() {} }); if (k === 'vid') return play(f); if (isAudio(f)) return playList(sorted(S.found || S.items, sortFor(S.path)), f); if (isText(f)) return editText(f); doOpen(f); }
+function lookAt(f) { S.look = f.path; document.querySelectorAll('#list [data-k]').forEach(e => e.classList.toggle('cur', e.dataset.k === f.path)); const s = $('.side'); if (s) s.replaceWith(fileSide()); }
+function fileSide() {
+  const src = S.found || S.items, f = S.look && src.find(x => x.path === S.look), run = fn => fn;
+  if (!f || !isPlay(f)) pkStop();
+  if (f) { const media = ['img', 'vid', 'pdf'].includes(kind(f)), im = media && h('img', { alt: '', src: kind(f) === 'pdf' ? pdfPic(f, true) : pic(f, true), on: { error: () => im.parentNode && im.parentNode.replaceChildren(glyph({ ...f, path: '' })), load: () => im.classList.add('ok') } });
+    return h('div', { className: 'side' }, h('div', { className: 'scroll' }, isPlay(f) ? pkPane(f) : h('button', { className: 'prev', 'aria-label': 'Открыть ' + f.name, on: { click: () => openIt(f) } }, im || glyph(f)), h('h2', null, f.name), h('p', null, [bytes(f.size), when(f.mtime)].join(', ')), h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => doDownload([f]) } }, ic('down'), 'Скачать'), h('button', { className: 'btn go', on: { click: () => openIt(f) } }, kind(f) === 'vid' ? 'Смотреть' : isAudio(f) ? 'Слушать' : 'Открыть')), fileOpts(f, run), h('div', { className: 'pad' }))); }
+  const l = src.filter(x => !x.dir), n = {}; let all = 0; l.forEach(x => { const k = kind(x); n[k] = (n[k] || 0) + x.size; all += x.size; }); const ks = Object.keys(n).sort((a, b) => n[b] - n[a]), col = k => 'var(--' + (KINDS[k] ? k : 'other') + ')', top = l.slice().sort((a, b) => b.size - a.size).slice(0, 5);
+  return h('div', { className: 'side' }, h('div', { className: 'scroll' }, h('h2', null, S.found ? 'Найдено' : S.path ? base(S.path) : 'Общие папки'), h('p', null, l.length ? files(l.length) + ', ' + bytes(all) : S.path || S.found ? 'Файлов здесь нет' : 'Выберите папку слева'), all > 0 && [h('div', { className: 'mix', 'aria-hidden': 'true' }, ks.map(k => h('i', { style: { flex: Math.max(.02, n[k] / all), background: col(k) } }))), ks.map(k => h('div', { className: 'mixr' }, h('i', { style: { background: col(k) } }), kindName(k), h('span', null, bytes(n[k])))), h('h3', { className: 'sect' }, 'Самые большие'), top.map(x => h('button', { className: 'row', on: { click: () => lookAt(x) } }, glyph(x), h('span', { className: 'txt' }, h('span', { className: 'nm' }, x.name), h('span', { className: 'mt' }, bytes(x.size)))))], h('div', { className: 'pad' })));
+}
+function menu(f) {
+  const top = !S.path && !S.found, run = fn => () => { s.close(); fn(); };
+  if (f.off) { const s = sheet(s => s.set(h('h2', null, f.name), h('p', null, 'Копия на телефоне'), f.dir ? opt('folder', 'Открыть', '', run(() => go(f.path))) : [opt('open', 'Открыть', '', run(() => offOpen(f))), opt('share', 'Отправить', '', run(() => offOpen(f, 'share')))])); return; }
+  const s = sheet(s => s.set(h('h2', null, f.name), h('p', null, [f.dir ? 'Папка' : bytes(f.size), when(f.mtime)].filter(Boolean).join(', ')), fileOpts(f, run)));
+}
+function fileOpts(f, run) { const top = !S.path && !S.found;
+  return [isPlay(f) && !$('.side:not(.two)') && opt('eye', 'Предпросмотр', 'Прямо здесь, без другого приложения', run(() => pkSheet(f))), isAudio(f) && opt('play', 'Слушать', 'Играет и в фоне', run(() => playList(sorted(S.found || S.items, sortFor(S.path)), f))), f.dir && opt('play', 'Слушать папку', '', run(() => playDir(f))), kind(f) === 'vid' && opt('play', 'Смотреть', 'Без скачивания', run(() => play(f))), !f.dir && opt('open', 'Открыть в другом приложении', '', run(() => doOpen(f))), isText(f) && opt('pen', 'Изменить', '', run(() => editText(f))), !f.dir && !['vid', 'aud', 'zip'].includes(kind(f)) && opt('edit', 'Изменить в другом приложении', 'После сохранения файл сам вернётся на NAS', run(() => editOut(f))), !f.dir && opt('share', 'Отправить файл', '', run(() => { give('share', [f]); toast('Готовим файл к отправке'); })),
+    opt('down', f.dir ? 'Скачать архивом' : 'Скачать на телефон', 'В «Загрузки», папка Polka', run(() => doDownload([f]))), f.dir && opt('phone', offOf(f.path) ? 'Убрать с телефона' : 'Хранить на телефоне', offOf(f.path) ? 'Папка доступна без связи' : 'Доступ без связи, обновляется сама', run(() => offToggle(f))), favOpts(favOf(f), run), opt('link', 'Создать ссылку', '', run(() => doLink(f))), isZip(f) && opt('box', 'Открыть архив', 'Посмотреть и распаковать на NAS', run(() => unpackSheet(f))), !top && !isZip(f) && opt('box', 'Упаковать в архив', 'Прямо на NAS', run(() => packSheet([f]))), !top && opt('undo', 'Прошлые версии', 'Из снимков папки', run(() => versionsPage(f))), kind(f) === 'img' && opt('edit', 'Обрезать или повернуть', 'Оригинал останется', run(() => cropPage(f))), ['img', 'vid'].includes(kind(f)) && opt('cast', 'Показать на телевизоре', '', run(() => castTo(f))),
+    !top && [opt('edit', 'Переименовать', '', run(() => doRename(f))), opt('move', 'Переместить', '', run(() => doMove([f], true))), opt('copy', 'Скопировать', '', run(() => doMove([f], false))),
+      S.found && opt('folder', 'Показать в папке', '', run(() => go(dirOf(f.path)))), opt('trash', 'Удалить', '', run(() => doDelete([f])), 'bad')]];
+}
+function chooseDir(title, action, start) {
+  return new Promise(r => sheet(s => { let my = 0;
+    const show = async p => { const me = ++my;
+      const head = [h('h2', null, title), h('p', null, p || 'Общие папки')], up = p && opt('back', 'Назад', '', () => show(dirOf(p)));
+      s.set(head, up, h('div', { className: 'spin' })); let l; try { l = await listDir(p); } catch (e) { l = []; toast(err(e)); } if (me !== my) return;
+      s.set(head, up, sorted(l.filter(f => f.dir), DEF).map(f => opt('folder', f.name, '', () => show(f.path))), p && opt('plus', 'Новая папка', '', async () => { const n = await doMkdir(p); if (n) show(n); }),
+        h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => s.close() } }, 'Отмена'), h('button', { className: 'btn go', disabled: !p, on: { click: () => s.close(p) } }, action))); };
+    show(start || ''); }, v => r(v == null ? null : v)));
+}
+
+/* ---- viewer: src = { count, at(i) -> item or null, need(i) } ---- */
+const pic = (f, big, mid) => (f.name && kind(f) === 'vid' ? pic0(f, big, mid) + '&v=1' : pic0(f, big, mid)); // v: a video, its original must not be fetched for a picture
+const pic0 = (f, big, mid) => f.phone ? '/phone?id=' + f.phone + '&v=' + (f.video ? 1 : 0) + '&s=' + (big ? 'xl' : 'sm') : f.space ? '/photo?x=' + (f.space === 'SYNO.FotoTeam' ? 'team' : 'my') + '&s=' + (big ? 'xl' : mid ? 'm' : 'sm') + '&t=' + encodeURIComponent(f.key) + '&p=' + f.unit : '/thumb?s=' + (big ? 'large' : 'small') + '&t=' + f.mtime + '&p=' + encodeURIComponent(f.path);
+function viewer(i, src) {
+  const track = h('div', { className: 'track' }), name = h('h1'), sub = h('span', { className: 'mt' }), acts = h('div', { className: 'acts' });
+  const el = h('div', { className: 'view', role: 'dialog', 'aria-label': 'Просмотр' }, h('div', { className: 'pic' }, track), h('div', { className: 'top in' }, ib('back', 'Закрыть', () => me.close()), h('div', { className: 'ttl' }, name, sub)), acts);
+  let z = 1, x = 0, y = 0, img; const apply = () => { if (img) img.style.transform = z > 1 ? 'translate(' + x + 'px,' + y + 'px) scale(' + z + ')' : ''; };
+  const slot = (n, off) => { const f = src.at(n), s = h('div', { className: 'slot', style: { left: off * 100 + '%' } }); if (!f) { src.need(n); s.append(h('div', { className: 'spin' })); return s; }
+    const lo = h('img', { alt: '', className: 'lo', src: pic(f) }), hi = h('img', { alt: f.name, on: { load: () => lo.remove(), error: () => { hi.remove(); if (!lo.naturalWidth && !off) s.append(h('div', { className: 'empty' }, 'NAS не сделал предпросмотр. Нажмите «Открыть».')); } } }); hi.src = pic(f, true); s.append(lo, hi);
+    if (kind(f) === 'vid') s.append(h('button', { className: 'big', 'aria-label': 'Смотреть видео', on: { click: e => { e.stopPropagation(); play(f); } } }, ic('play'))); if (!off) img = hi; return s; };
+  const show = () => { z = 1; x = y = 0; img = null; const f = src.at(i); name.textContent = f ? f.name : ''; sub.textContent = f ? [when(f.mtime), bytes(f.size)].filter(Boolean).join(', ') : '';
+    track.style.transition = 'none'; track.style.transform = ''; track.replaceChildren(...[-1, 0, 1].filter(d => i + d >= 0 && i + d < src.count()).map(d => slot(i + d, d)));
+    acts.replaceChildren(...(f && f.phone ? phoneActs(f, me) : f ? [['share', 'Отправить', () => { give('share', [f]); toast('Готовим файл к отправке'); }], ['down', 'Скачать', () => doDownload([f])], ['open', 'Открыть', () => doOpen(f)], ...(src.acts ? src.acts(f, me) : []), ['more', 'Ещё', () => globalThis.viewMore(f, i, src, me)]] : []).map(([a, t, fn]) => h('button', { on: { click: fn } }, ic(a), t))); };
+  const box = el.firstChild, pts = new Map(); let x0, y0, dx = 0, d0, z0, ox, oy, moved, tapT = 0; const dist = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  box.addEventListener('pointerdown', e => { if (e.target.closest('.big')) return; box.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = pts.size > 1; if (pts.size === 1) { x0 = e.clientX; y0 = e.clientY; ox = x; oy = y; dx = 0; track.style.transition = 'none'; } else { d0 = dist(); z0 = z; } });
+  box.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size > 1) { z = Math.min(6, Math.max(1, z0 * dist() / d0)); if (z === 1) x = y = 0; apply(); return; }
+    if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 8) moved = true;
+    if (z > 1) { const w = box.clientWidth * (z - 1) / 2, t = box.clientHeight * (z - 1) / 2; x = Math.max(-w, Math.min(w, ox + e.clientX - x0)); y = Math.max(-t, Math.min(t, oy + e.clientY - y0)); apply(); }
+    else { dx = e.clientX - x0; track.style.transform = 'translateX(' + dx + 'px)'; } });
+  const end = e => { if (!pts.delete(e.pointerId)) return; if (pts.size) { const p = [...pts.values()][0]; x0 = p.x; y0 = p.y; ox = x; oy = y; dx = 0; return; }
+    if (!moved && e.type === 'pointerup') { const n = Date.now(); if (n - tapT < 280) { tapT = 0; el.classList.remove('bare'); z = z > 1 ? 1 : 2.5; x = y = 0; apply(); } else { tapT = n; setTimeout(() => { if (tapT === n) el.classList.toggle('bare'); }, 290); } return; }
+    if (z > 1) return; const st = Math.abs(dx) > 60 ? (dx < 0 ? 1 : -1) : 0, ok = st && i + st >= 0 && i + st < src.count(); track.style.transition = 'transform .2s ease-out'; track.style.transform = 'translateX(' + (ok ? -st * 100 : 0) + '%)'; if (ok) { i += st; setTimeout(show, 200); } };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+  const me = { el, refresh: show, step(d) { const n = src.count(); if (n < 2) return; i = (i + d + n) % n; show(); }, close() { clearInterval(me.run); const k = layers.indexOf(me); if (k < 0) return; layers.splice(k, 1); el.remove(); bars(); if (src.closed) src.closed(i); } }; layers.push(me); $('#layer').append(el); native('bars', { color: '#000000', light: false }); show(); return me;
+}
+
+/* ---- upload ---- */
+function uploadSheet() { if (S.off) return toast('Нет связи с NAS');
+  sheet(s => { const go = k => () => { s.close(); target = undefined; S.pickTo = null; native('pick', { kind: k }); };
+    s.set(h('h2', null, 'Что загрузить'), h('p', null, S.path ? 'В папку «' + base(S.path) + '»' : 'Папку выберете на следующем шаге'),
+      opt('file', 'Документы и любые файлы', 'Системный выбор файлов Android: поиск, сортировка, облака', go('files')), opt('photo', 'Фото и видео', 'Галерея телефона', go('photos')), opt('cam', 'Скан документа', 'Снять бумаги камерой и собрать в PDF', () => { s.close(); openScan(); }),
+      opt('folder', 'Папка целиком', 'Вместе с вложенными папками', go('folder')), opt('apps', 'Через другой файловый менеджер', 'Выбор среди установленных на телефоне', go('other'))); });
+}
+let target; // set when the files were picked on the Photos tab
+function incoming(items) { // the review screen: everything chosen can be sorted, filtered and unchecked before sending
+  if (!items.length) return toast('Среди выбранного нет файлов');
+  const old = S.up && S.up.items || []; const up = S.up = { items: old.concat(items), dest: S.up ? S.up.dest : target === undefined ? S.path : '', space: S.up ? S.up.space : target || '', sort: mem.get('upsort', { by: 'date', dir: -1 }), filter: '', off: S.up ? S.up.off : new Set(), policy: S.up ? S.up.policy : 'both', have: null };
+  closeAll(); if (up.space) mediaOnly(up); draw(); if (up.dest) conflicts(); else if (S.signed && !up.space) setDest(); target = undefined;
+}
+const isMedia = f => ['img', 'vid'].includes(kind(f));
+function mediaOnly(up) { const n = up.items.length; up.items = up.items.filter(isMedia); up.have = null; up.dest = ''; if (n > up.items.length) toast('Документы убраны: в Photos можно загрузить только фото и видео'); }
+function setDest() {
+  if (!S.up.items.some(isMedia)) return pickDest();
+  sheet(s => s.set(h('h2', null, 'Куда загрузить'), opt('folder', 'В папку на NAS', '', () => { s.close(); pickDest(); }), ...[['SYNO.Foto', 'В мои фото'], ['SYNO.FotoTeam', 'В общие фото']].map(([k, t]) => opt('photo', t, 'Synology Photos', () => { s.close(); S.up.space = k; mediaOnly(S.up); draw(); }))));
+}
+async function pickDest() { const d = await chooseDir('Куда загрузить', 'Загружать сюда', S.up.dest || S.path); if (d && S.up) { S.up.dest = d; S.up.space = ''; draw(); conflicts(); } }
+async function conflicts() {
+  const up = S.up, dest = up.dest; up.have = null; draw(); const m = new Map();
+  try { for (const rel of new Set(up.items.map(f => f.rel))) { let l = []; try { l = await listDir(dest + (rel ? '/' + rel : '')); } catch (e) { if (e !== 'dsm:408') throw e; } m.set(rel, new Set(l.map(f => f.name.toLowerCase()))); } }
+  catch (e) { if (S.up === up && up.dest === dest) { toast(err(e)); up.dest = ''; draw(); } return; }
+  if (S.up === up && up.dest === dest) { up.have = m; draw(); }
+}
+const clash = (up, f) => !!up.have && up.have.has(f.rel) && up.have.get(f.rel).has(f.name.toLowerCase());
+function plan(up) { // decides names here, so that "keep both" also covers duplicates inside the selection itself
+  if (up.space) return up.items.filter(f => !up.off.has(f.id)).map(f => ({ id: f.id, name: f.name, space: up.space, dup: { both: 'rename', over: 'overwrite', skip: 'ignore' }[up.policy] }));
+  const used = new Map(); return up.items.filter(f => !up.off.has(f.id)).map(f => { let u = used.get(f.rel); if (!u) used.set(f.rel, u = new Set()); let name = f.name; const e = ext(name), stem = e ? name.slice(0, -e.length - 1) : name;
+    const taken = n => u.has(n.toLowerCase()) || ((up.policy === 'both' || n !== f.name) && up.have.get(f.rel).has(n.toLowerCase())); // a new name must not hit somebody else's file
+    for (let i = 1; taken(name); i++) name = stem + ' (' + i + ')' + (e ? '.' + e : ''); u.add(name.toLowerCase());
+    return { id: f.id, name, dest: up.dest + (f.rel ? '/' + f.rel : ''), overwrite: up.policy === 'over' }; });
+}
+async function startUpload() { const up = S.up, l = plan(up); S.up = null; S.tab = 'transfers'; await native('upload', { items: l }); toast('Загружаем: ' + files(l.length)); draw(); }
+function drawUpload() {
+  const up = S.up, shown = sorted(up.items.filter(f => !up.filter || kind(f) === up.filter), up.sort), on = up.items.filter(f => !up.off.has(f.id)), size = on.reduce((a, f) => a + Math.max(0, f.size), 0), hits = on.filter(f => clash(up, f)).length, all = shown.every(f => !up.off.has(f.id));
+  const flip = f => { up.off.has(f.id) ? up.off.delete(f.id) : up.off.add(f.id); draw(); };
+  return h('div', { className: 'page up' }, h('div', { className: 'top in' }, ib('x', 'Отменить загрузку', () => { S.up = null; draw(); }), h('h1', null, 'К загрузке')),
+    h('div', { className: 'chips' }, h('button', { className: 'chip', on: { click: () => sortSheet(up.sort, s => { up.sort = s; mem.set('upsort', s); draw(); }) } }, ic('sort'), sortLabel(up.sort)), h('button', { className: 'chip', on: { click: () => { shown.forEach(f => all ? up.off.add(f.id) : up.off.delete(f.id)); draw(); } } }, all ? 'Снять все' : 'Выбрать все'), kindChips(up.items, up.filter, k => { up.filter = k; draw(); })),
+    (hits > 0 || up.space) && h('div', { className: 'note' }, up.space ? 'Если такое имя уже есть в Photos:' : 'Уже есть на NAS: ' + files(hits) + '. Что с ними сделать?', h('div', { className: 'seg' }, [['both', 'Оставить оба'], ['over', 'Заменить'], ['skip', 'Пропустить']].map(([k, t]) => h('button', { className: up.policy === k ? 'on' : '', 'aria-pressed': String(up.policy === k), on: { click: () => { up.policy = k; draw(); } } }, t)))),
+    h('div', { className: 'scroll', id: 'list' }, drawList(shown, { sort: up.sort, key: f => f.id, sel: { has: id => !up.off.has(id) }, tap: flip, sub: f => [h('b', null, bytes(f.size)), clash(up, f) ? 'уже есть на NAS' : f.rel || when(f.mtime)] })),
+    h('div', { className: 'foot' }, h('button', { className: 'to', on: { click: setDest } }, ic('folder'), h('span', null, h('span', { className: 'nm' }, up.space ? 'Synology Photos' : up.dest ? base(up.dest) : 'Выберите папку на NAS'), h('span', { className: 'mt' }, up.space ? (up.space === 'SYNO.Foto' ? 'Мои фото' : 'Общие фото') : up.dest || 'Куда загружать')), 'Изменить'),
+      h('button', { className: 'btn gold wide', disabled: !on.length || !(up.space || up.dest && up.have), on: { click: startUpload } }, ic('up'), on.length ? up.dest && !up.have ? 'Проверяем папку' : 'Загрузить ' + files(on.length) + (size ? ' (' + bytes(size) + ')' : '') : 'Ничего не выбрано')));
+}
+function kindChips(list, cur, set) { const n = {}; list.forEach(f => { if (!f.dir) { const k = kind(f); n[k] = (n[k] || 0) + 1; } }); const ks = Object.keys(n); if (ks.length < 2 && !cur) return []; return ks.sort((a, b) => n[b] - n[a]).map(k => h('button', { className: 'chip' + (cur === k ? ' on' : ''), 'aria-pressed': String(cur === k), on: { click: () => set(cur === k ? '' : k) } }, kindName(k) + ' ' + n[k])); }
+
+/* ---- files ---- */
+let searchId = 0;
+async function search(q) { // recursive search on the NAS side, results appear as they are found
+  const my = ++searchId; q = q.trim(); S.found = []; S.load = true; draw(); const live = () => my === searchId && S.found;
+  try { const roots = S.path ? [S.path] : (S.items = await listDir('')).map(f => f.path); if (!live()) return; const t = J((await FS('Search', 2, 'start', { folder_path: roots, recursive: true, pattern: J(q) })).taskid);
+    for (let i = 0; live(); i++) { const d = await FS('Search', 2, 'list', { taskid: t, limit: 1000, additional: ['size', 'time'] }); if (!live()) break; if (d.files.length !== S.found.length || d.finished) { S.found = d.files.map(row); S.load = !d.finished; draw(); } if (d.finished || i > 300) break; await wait(500); }
+    FS('Search', 2, 'stop', { taskid: t }).then(() => FS('Search', 2, 'clean', { taskid: t })).catch(() => {});
+  } catch (e) { if (live()) toast(err(e)); } if (live()) { S.load = false; draw(); }
+}
+function drawFiles() {
+  const s = sortFor(S.path), src = S.found || S.items, grid = mem.get('grid', false), list = sorted(src.filter(f => !S.filter || kind(f) === S.filter), s);
+  const flip = f => { S.sel.has(f.path) ? S.sel.delete(f.path) : S.sel.add(f.path); if (!S.sel.size) S.sel = null; draw(); };
+  const chosen = S.sel ? src.filter(f => S.sel.has(f.path)) : [], canPick = S.path || S.found; let top;
+  if (S.sel) top = h('div', { className: 'top in' }, ib('x', 'Снять выделение', () => { S.sel = null; draw(); }), h('h1', null, 'Выбрано: ' + chosen.length), ib('check', 'Выбрать все', () => { S.sel = new Set(list.map(f => f.path)); draw(); }));
+  else if (S.q != null) { const i = h('input', { className: 'find', type: 'search', enterKeyHint: 'search', value: S.q, placeholder: S.path ? 'Искать в «' + base(S.path) + '»' : 'Искать на всём NAS', 'aria-label': 'Поиск', on: { input: () => S.q = i.value } }); top = h('form', { className: 'top in', on: { submit: e => { e.preventDefault(); i.blur(); if (S.q.trim()) search(S.q); } } }, ib('back', 'Закрыть поиск', closeSearch), i, h('button', { type: 'submit', className: 'ib', 'aria-label': 'Найти' }, ic('search'))); }
+  else top = h('div', { className: 'top' + (S.path ? ' in' : '') }, S.path && ib('back', 'Назад', () => go(dirOf(S.path))), h('h1', null, S.path ? base(S.path) : 'Общие папки'), ib('search', 'Поиск', finder), !S.off && ib('up', 'Загрузить', uploadSheet), ib('more', 'Ещё', () => { const x = sheet(x => x.set(h('h2', null, S.path ? base(S.path) : 'Общие папки'), opt(grid ? 'list' : 'grid', grid ? 'Показать списком' : 'Показать плиткой', '', () => { x.close(); mem.set('grid', !grid); draw(); }), S.path && !S.off && opt('plus', 'Новая папка', '', () => { x.close(); doMkdir(S.path).then(p => p && reload()); }), S.path && !S.off && opt('file', 'Новый текстовый файл', '', () => { x.close(); newText(); }), S.path && !S.off && S.items.some(isAudio) && opt('play', 'Слушать всё здесь', '', () => { x.close(); playList(list); }), S.path && S.items.length > 0 && opt('check', 'Выбрать все', '', () => { x.close(); S.sel = new Set(list.map(f => f.path)); draw(); }), D.wide && !D.low && !S.off && opt('swap', W2.on ? 'Закрыть вторую папку' : 'Две папки рядом', 'Файлы перетаскиваются между ними', () => { x.close(); twoToggle(); }), opt('undo', 'Корзина', 'Удалённые файлы', () => { x.close(); trashPage(); }), opt('link', 'Мои ссылки', '', () => { x.close(); linksPage(); }), opt('phone', 'Синхронизация папок', 'Отправлять или держать одинаковыми', () => { x.close(); pairsPage(); }), opt('redo', 'Обновить', '', () => { x.close(); reload(); }))); }));
+  const parts = S.path.split('/').slice(1); let body;
+  const tap = f => { if (S.sel) return flip(f); if (f.dir) return go(f.path); if (wide() && !twoOn() && !f.off && S.look !== f.path) return lookAt(f); if (f.off) return offOpen(f); const k = kind(f); if (k === 'img') { const l = list.filter(x => ['img', 'vid'].includes(kind(x))); return viewer(l.indexOf(f), { count: () => l.length, at: n => l[n], need() {} }); } if (k === 'vid') return play(f); if (isAudio(f)) return playList(list, f); if (isText(f)) return editText(f); doOpen(f); };
+  if (S.fail) body = h('div', { className: 'empty' }, h('b', null, 'Папка не открылась'), S.fail, h('div', { className: 'btns' }, h('button', { className: 'btn go', on: { click: () => go(S.path) } }, 'Повторить')));
+  else if (!list.length && S.load) body = skeleton();
+  else if (!list.length) body = h('div', { className: 'empty' }, h('b', null, S.found ? 'Ничего не нашлось' : S.path ? 'Здесь пока пусто' : 'Нет доступных папок'), S.found ? 'Попробуйте часть имени или поиск на уровень выше.' : S.path ? 'Чтобы добавить файлы, нажмите стрелку вверху.' : 'Попросите администратора NAS выдать права на общие папки.');
+  else body = drawList(list, { sort: s, grid, key: f => f.path, sel: S.sel, tap, hold: canPick && !S.off && (f => { if (twoOn() && S.path && !S.found) return dragStart(S.sel && S.sel.has(f.path) ? chosen : [f], 'a'); if (!S.sel) S.sel = new Set(); if (navigator.vibrate) navigator.vibrate(12); flip(f); }), more: menu, open: f => { if (wide() && !f.dir && !f.off) openIt(f); }, sub: S.found && (f => [f.dir ? '' : h('b', null, bytes(f.size)), dirOf(f.path)]) });
+  return h('div', { className: 'page', 'data-drop': twoOn() ? 'a' : null }, top, S.path && S.q == null && !S.sel && parts.length > 1 && h('div', { className: 'crumbs' }, h('button', { on: { click: () => go('') } }, 'Общие папки'), parts.map((n, i) => h('button', { on: { click: () => go('/' + parts.slice(0, i + 1).join('/')) } }, n))),
+    src.length > 0 && !S.sel && h('div', { className: 'chips' }, h('button', { className: 'chip', on: { click: () => sortSheet(s, x => { mem.set('sort:' + S.path, x); draw(); }, x => { try { Object.keys(localStorage).filter(k => k.startsWith('sort:')).forEach(k => localStorage.removeItem(k)); } catch (e) {} mem.set('sort', x); draw(); }) } }, ic('sort'), sortLabel(s)), kindChips(src, S.filter, k => { S.filter = k; draw(); })),
+    S.off && h('div', { className: 'note' }, 'Нет связи с NAS. Показана копия с телефона.'), !S.path && !S.off && !S.found && !S.sel && (S.offline.list || []).some(o => o.nas === S.cur) && h('button', { className: 'note bk', on: { click: offlineSheet } }, S.offline.running ? 'Обновляем папки на телефоне' : 'Папки на телефоне: ' + S.offline.list.filter(o => o.nas === S.cur).length), D.desk && !grid && list.length > 0 && h('div', { className: 'cols' }, [['name', 'Имя'], ['size', 'Размер'], ['date', 'Изменён']].map(([k, t]) => h('button', { className: s.by === k ? 'on' : '', 'aria-label': 'Сортировать: ' + t, on: { click: () => { mem.set('sort:' + S.path, { by: k, dir: s.by === k ? -s.dir : k === 'name' ? 1 : -1 }); draw(); } } }, t, s.by === k && h('i', null, s.dir > 0 ? '↑' : '↓')))), h('div', { className: 'scroll files ' + slide, id: 'list' }, !S.path && !S.off && !S.found && !S.sel && favRow(['dir', 'file']), body),
+    S.sel && selActs([['down', 'Скачать', () => doDownload(chosen)], !S.found && ['box', 'В архив', () => packSheet(chosen)], ['move', 'Переместить', () => doMove(chosen, true)], ['copy', 'Скопировать', () => doMove(chosen, false)], ['trash', 'Удалить', () => doDelete(chosen)]]));
+}
+const selActs = l => h('div', { className: 'dock' }, h('div', { className: 'caps acts' }, l.filter(Boolean).map(([a, t, fn]) => h('button', { on: { click: fn } }, ic(a), t))));
+const skeleton = () => h('div', { className: 'sk', role: 'progressbar', 'aria-label': 'Загрузка' }, Array.from({ length: 9 }, () => h('i')));
+function closeSearch() { S.q = null; S.found = null; S.filter = ''; S.sel = null; S.load = false; searchId++; draw(); }
+
+/* ---- transfers and settings ---- */
+const SPEEDS = [[0, 'Без ограничения'], [512, '0,5 МБ/с'], [1024, '1 МБ/с'], [2048, '2 МБ/с'], [5120, '5 МБ/с'], [10240, '10 МБ/с'], [25600, '25 МБ/с']];
+const speedSay = () => !S.limit.kb ? 'Скорость без ограничения' : 'Не быстрее ' + ((SPEEDS.find(x => x[0] === S.limit.kb) || [0, bytes(S.limit.kb * 1024) + '/с'])[1]) + (S.limit.away ? ' вне дома' : '');
+function speedSheet() { const set = async v => { S.limit = await native('limit', { ...S.limit, ...v }); if (S.tab === 'transfers') draw(); }; sheet(s => { const show = () => s.set(h('h2', null, 'Скорость передач'), h('p', null, 'Общий предел для загрузок, скачиваний и автозагрузки фото.'), SPEEDS.map(([k, t]) => h('button', { className: 'opt pick', role: 'radio', 'aria-checked': String(k === S.limit.kb), on: { click: async () => { await set({ kb: k }); show(); } } }, h('span', null, t), k === S.limit.kb && ic('check'))),
+  h('label', { className: 'sw' }, ic('home'), h('span', null, 'Дома не ограничивать'), h('input', { type: 'checkbox', className: 'tg', role: 'switch', checked: S.limit.away, on: { change: e => set({ away: e.target.checked }) } }))); show(); }); }
+const busy = t => t.state === 'wait' || t.state === 'run';
+function drawTransfers() {
+  const l = S.tr.slice().reverse().sort((a, b) => (b.state === 'run') - (a.state === 'run') || busy(b) - busy(a) || (b.state === 'hold') - (a.state === 'hold')), n = S.act, held = S.held || 0, left = n + held;
+  const what = t => t.state === 'hold' ? t.done > 0 && t.size > 0 ? 'Пауза, ' + bytes(t.done) + ' из ' + bytes(t.size) : 'На паузе' : t.state === 'run' ? t.error === 'again' ? 'Связь прервалась, пробуем ещё раз' : (t.size > 0 ? bytes(t.done) + ' из ' + bytes(t.size) : bytes(t.done)) : t.state === 'wait' ? 'В очереди' : t.state === 'ok' ? (t.edit && t.kind === 'up' ? t.clash ? 'На NAS другая версия, ваша рядом' : 'Изменения сохранены на NAS' : t.kind === 'up' ? 'Загружен в ' + (t.space ? 'Synology Photos' : t.path) : t.kind === 'down' ? 'Скачан в «Загрузки», папка Polka' : 'Готово. Нажмите, чтобы ' + (t.kind === 'open' ? 'открыть' : t.kind === 'edit' ? 'изменить' : 'отправить')) : t.state === 'skip' ? 'Пропущен: такой файл уже есть' : t.state === 'cancel' ? 'Отменён' : err(t.error);
+  return h('div', { className: 'page tr' }, h('div', { className: 'top' }, h('h1', null, 'Передачи'), ib('search', 'Поиск', finder), n > 0 ? ib('pause', 'Приостановить все', () => native('pause', { id: -1 })) : held > 0 && ib('play', 'Продолжить все', () => native('resume', { id: -1 })), left > 0 && ib('x', 'Отменить все', async () => { if (await ask('Отменить все передачи?', 'Осталось: ' + files(left) + '.', 'Отменить все', 'del')) native('cancel', { id: -1 }); }), !left && l.length > 0 && ib('trash', 'Убрать завершённые', () => native('clear'))),
+    h('div', { className: 'scroll', id: 'list' }, (l.length > 0 || S.limit.kb > 0) && h('div', { className: 'chips' }, h('button', { className: 'chip', on: { click: speedSheet } }, ic('swap'), speedSay())), !wide() && !l.length && phoneCards(), l.length ? l.map(t => h('div', { className: 'row', on: { click: () => { if (t.state === 'ok' && ['open', 'share', 'edit'].includes(t.kind)) native('reopen', { id: t.id }).catch(e => toast(err(e))); } } }, glyph({ name: t.name, dir: false, mtime: 0 }), h('span', { className: 'txt' }, h('span', { className: 'nm' }, t.name), h('span', { className: 'mt', style: t.state === 'err' ? { color: 'var(--bad)', 'white-space': 'normal' } : {} }, what(t)), (t.state === 'run' || t.state === 'hold' && t.done > 0) && h('div', { className: 'bar' }, h('i', { style: { width: (t.size > 0 ? t.done / t.size * 100 : 0) + '%' } }))),
+      t.state === 'hold' ? ib('play', 'Продолжить: ' + t.name, () => native('resume', { id: t.id })) : t.state === 'run' && !t.edit && ib('pause', 'Приостановить: ' + t.name, () => native('pause', { id: t.id })), busy(t) || t.state === 'hold' ? ib('x', 'Отменить: ' + t.name, () => native('cancel', { id: t.id })) : t.state === 'err' || t.state === 'cancel' ? ib('redo', 'Повторить: ' + t.name, () => native('retry', { id: t.id })) : h('span', { className: 'ib' }, t.state === 'ok' && ic('check')))) : h('div', { className: 'empty' }, h('b', null, 'Передач пока нет'), 'Здесь появятся загрузки на NAS и скачивания на телефон.'), !wide() && l.length > 0 && [h('h3', { className: 'sect' }, 'Телефон и NAS'), phoneCards()], h('div', { className: 'pad' })));
+}

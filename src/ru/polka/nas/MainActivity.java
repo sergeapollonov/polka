@@ -1,0 +1,749 @@
+package ru.polka.nas;
+
+import java.util.concurrent.atomic.*;
+import android.app.Activity;
+import android.content.*;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.*;
+import android.net.*;
+import android.os.*;
+import android.provider.*;
+import android.view.*;
+import android.webkit.*;
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public class MainActivity extends Activity implements Transfers.Listener {
+    private static final String ORIGIN = "https://polka.local/";
+    private static final int FILES = 1, FOLDER = 2, SHOT = 3, PAGES = 4, TREE = 5; private static final int FREED = 77; private static JSONObject clip;
+    /** Files chosen on the phone, by id: the UI never sees or sends raw URIs. */
+    private static final Map<Integer, JSONObject> picked = new ConcurrentHashMap<Integer, JSONObject>();
+    private static int nextPick = 1;
+
+    private WebView web;
+    private android.widget.FrameLayout root;
+    private volatile String insets = "[0,0]";
+    private Store store;
+    private boolean ready; private volatile boolean dead; private static long goneAt;
+    private volatile Ssh ssh;
+    private volatile Semaphore ttyRoom;
+    private ConnectivityManager.NetworkCallback net;
+    private long lookedAt;
+    private final List<Integer> incoming = new ArrayList<Integer>();
+    private JSONObject jump;
+    private String startTab = "";
+    private final ExecutorService pool = Executors.newCachedThreadPool(); private Peek peek; private volatile int peekNo;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        store = new Store(this);
+        Transfers.ui = this; Transfers.load(this); for (Uri u : Backup.MEDIA) getContentResolver().registerContentObserver(u, true, gallery);
+        final Context app = getApplicationContext(); new Thread() { public void run() { OpenProvider.sweep(app); for (String k : new String[] { "tiles", "thumbs" }) wipe(new File(app.getCacheDir(), k), System.currentTimeMillis() - 30L * 86400000L); } }.start();
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setTextZoom(Math.round(100 * getResources().getConfiguration().fontScale));
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setBackgroundColor(dark() ? 0xFF0C1A20 : 0xFFEDF1F2);
+        web.addJavascriptInterface(new Bridge(), "polkaNative");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String u) { return true; }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return serve(r.getUrl()); }
+            /** Android may take the page away to free memory. Unless told otherwise it ends the whole app then, with the transfers and the music. API 26. */
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { dead = true; ready = false; peek.close(); long t = SystemClock.elapsedRealtime(); boolean again = goneAt == 0 || t - goneAt > 10000; goneAt = t; root.removeView(web); if (again) recreate(); else finish(); return true; }
+        });
+        root = new android.widget.FrameLayout(this); root.addView(web);
+        peek = new Peek(root, new Peek.Say() { public void say(String j) { emit("peek", j); } });
+        setContentView(root);
+        look(!dark());
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets i) {
+                float d = getResources().getDisplayMetrics().density; int b = i.getSystemWindowInsetBottom();
+                boolean keys = b > 140 * d; // the page draws under the bars, but must end above the keyboard
+                root.setPadding(i.getSystemWindowInsetLeft(), 0, i.getSystemWindowInsetRight(), keys ? b : 0);
+                insets = "[" + Math.round(i.getSystemWindowInsetTop() / d) + "," + (keys ? 0 : Math.round(b / d)) + "]";
+                emit("insets", insets); return i.consumeSystemWindowInsets();
+            }
+        });
+        web.loadUrl(ORIGIN + "index.html");
+        if (b == null) take(getIntent());
+        net = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network n) { moved(); }
+            @Override public void onLost(Network n) { moved(); }
+        };
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE); on = String.valueOf(cm.getActiveNetwork());
+        // Follows the network in use: Wi-Fi may linger for half a minute after the phone has gone over to mobile data.
+        try { ConnectivityManager.class.getMethod("registerDefaultNetworkCallback", ConnectivityManager.NetworkCallback.class).invoke(cm, net); }
+        catch (Exception e) { cm.registerNetworkCallback(new NetworkRequest.Builder().removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), net); }
+        route1();
+    }
+    @Override protected void onResume() {
+        super.onResume(); looksee(); if (askNow) { askNow = false; unlock(); } // once per return: after a refusal the button is there
+        if (!on.equals(String.valueOf(((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetwork()))) moved(); else if (SystemClock.elapsedRealtime() - lookedAt > 60000) route1();
+    }
+    private void looksee() { try { pool.execute(new Runnable() { public void run() { Edits.check(getApplicationContext()); } }); } catch (RejectedExecutionException e) { } }
+    private volatile String on = ""; private final AtomicInteger moves = new AtomicInteger();
+    private void route1() { try { pool.execute(new Runnable() { public void run() { route(); } }); } catch (RejectedExecutionException e) { } }
+    /** The phone may have changed networks: find the right address, let the page load again, give up what is stuck on the old one. */
+    private void moved() {
+        final int my = moves.incrementAndGet();
+        try { pool.execute(new Runnable() { public void run() {
+            try { Thread.sleep(300); if (my != moves.get()) return; // events come in bunches
+                String now = String.valueOf(((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetwork()); for (int i = 0; now.equals(on); i++) { if (i > 2) return; Thread.sleep(1000); if (my != moves.get()) return; now = String.valueOf(((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).getActiveNetwork()); } on = now; // the system may be a moment late itself
+                Syno s; try { s = need(); } catch (IOException e) { return; }
+                List<HttpURLConnection> old = s.underWay(); s.fresh(); route(); emit("net", String.valueOf(!now.equals("null"))); if (!now.equals("null")) Transfers.revive(getApplicationContext());
+                Thread.sleep(6000); s.drop(old);
+            } catch (InterruptedException e) { }
+        } }); } catch (RejectedExecutionException e) { }
+    }
+    /** Chooses between the home and the outside address and tells the page. */
+    private void route() {
+        lookedAt = SystemClock.elapsedRealtime(); Syno s;
+        try { s = need(); } catch (IOException e) { return; }
+        try { s.checkHome(); } catch (IOException e) { /* not at home */ }
+        sure(s); told = ""; tell(s);
+    }
+    private void sure(Syno s) { String id = store.currentId(); JSONObject o = s.proved() ? store.find(id) : null; if (o != null && !o.optBoolean("homeSure")) try { store.set(id, "homeSure", true); } catch (JSONException e) { } }
+    private final AtomicBoolean looking = new AtomicBoolean(); private volatile String told = "";
+    /** Lets the page know which way the requests go now. */
+    private void tell(Syno s) { String v = s.via(); if (!v.equals(told)) { told = v; emit("route", JSONObject.quote(v)); } }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); take(i); }
+    /** A picture was taken, deleted or finished by the camera while Polka is open. */
+    private final android.database.ContentObserver gallery = new android.database.ContentObserver(new Handler(Looper.getMainLooper())) {
+        private final Handler h = new Handler(Looper.getMainLooper()); private final Runnable say = new Runnable() { public void run() { emit("gallery", "1"); } };
+        @Override public void onChange(boolean self) { h.removeCallbacks(say); h.postDelayed(say, 1200); }
+    };
+    @Override protected void onDestroy() { if (Transfers.ui == this) Transfers.ui = null; ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); getContentResolver().unregisterContentObserver(gallery); if (ssh != null) ssh.close(); pool.shutdown(); peek.close(); web.destroy(); super.onDestroy(); }
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        web.getSettings().setTextZoom(Math.round(100 * c.fontScale));
+        emit("dark", String.valueOf(dark()));
+    }
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.__polka?window.__polka.back():false", new ValueCallback<String>() {
+            public void onReceiveValue(String v) { if (!"true".equals(v)) moveTaskToBack(true); }
+        });
+    }
+    private boolean dark() { return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+    /** Draw under transparent system bars; icons are dark on a light page. 0x2000 and 0x10 are the light-bar flags. */
+    private void look(boolean light) {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | (light ? 0x2010 : 0));
+    }
+    private static void wipe(File dir, long before) {
+        File[] l = dir.listFiles(); if (l == null) return;
+        for (File f : l) { if (f.isDirectory()) wipe(f, before); if (f.lastModified() < before) f.delete(); }
+    }
+
+    // ---- native to UI
+
+    private void js(final String code) {
+        runOnUiThread(new Runnable() { public void run() { if (!dead && !isDestroyed()) web.evaluateJavascript(code, null); } });
+    }
+    private void emit(String name, String json) { if (ready) js("__polka.ev(" + JSONObject.quote(name) + "," + json + ")"); }
+    private void reply(int id, boolean ok, String json) { js("__polka.res(" + id + "," + ok + "," + json + ")"); }
+    @Override public void music(String what) { emit("music", what == null ? MusicService.json() : JSONObject.quote(what)); }
+    @Override public void changed() { try { emit("transfers", Transfers.json().toString()); emit("backup", Backup.json(this).toString()); emit("offline", Offline.json(this).toString()); emit("free", Free.json().toString()); emit("pairs", Pairs.json(this).toString()); } catch (JSONException e) { } }
+    @Override public void ready(Transfers.T t) {
+        try { emit("done", t.json().toString()); } catch (JSONException e) { }
+        if (t.result != null && hasWindowFocus()) launch(t);
+    }
+    private void launch(Transfers.T t) {
+        Uri u = OpenProvider.uri(this, t.result); String m = OpenProvider.mime(t.result.getName());
+        Intent i;
+        if (t.kind.equals("share")) {
+            i = new Intent(Intent.ACTION_SEND).setType(m).putExtra(Intent.EXTRA_STREAM, u);
+            i.setClipData(ClipData.newRawUri("", u));
+            i = Intent.createChooser(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null);
+        } else if (t.kind.equals("edit")) {
+            i = new Intent(Intent.ACTION_EDIT).setDataAndType(u, m).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); try { startActivity(i); return; } catch (ActivityNotFoundException e) { i.setAction(Intent.ACTION_VIEW); } // most office apps edit what they are given to view
+        } else i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, m);
+        try { startActivity(i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)); }
+        catch (ActivityNotFoundException e) { emit("noapp", JSONObject.quote(t.name)); }
+    }
+
+    // ---- UI to native
+
+    private final class Bridge {
+        @JavascriptInterface public void call(final int id, final String method, final String args) {
+            pool.execute(new Runnable() { public void run() {
+                try {
+                    Object r = handle(method, new JSONObject(args));
+                    reply(id, true, r == null ? "null" : r.toString());
+                } catch (Throwable e) { reply(id, false, JSONObject.quote(Errors.of(e))); }
+            } });
+        }
+    }
+
+    private Object handle(String m, JSONObject a) throws Exception {
+        switch (m) {
+            case "boot": {
+                JSONObject o = new JSONObject().put("dark", dark()).put("transfers", Transfers.json()).put("tab", startTab).put("limit", Transfers.limit(this, new JSONObject())).put("vlc", vlc());
+                o.put("list", store.open()).put("current", store.currentId()).put("insets", new JSONArray(insets)).put("backup", Backup.json(this)).put("watch", WatchJob.json(this)).put("offline", Offline.json(this)).put("app", appState()).put("music", new JSONTokener(MusicService.json()).nextValue()).put("free", Free.json()).put("pairs", Pairs.json(this)).put("contacts", Contacts.json(this)).put("hinge", getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle"));
+                synchronized (incoming) { if (clip != null) o.put("clip", clip); clip = null; if (jump != null) o.put("jump", jump); jump = null; }
+                synchronized (scanned) { o.put("scanned", new JSONArray(scanned)); scanned.clear(); }
+                synchronized (incoming) { o.put("incoming", describe(incoming)); incoming.clear(); ready = true; }
+                pool.execute(new Runnable() { public void run() { route(); } });
+                return o;
+            }
+            case "login": {
+                store.login(a.getString("url"), a.getString("user"), a.getString("pass"), a.optString("otp", ""), a.optBoolean("remember"), a.isNull("pin") ? null : a.getString("pin"));
+                DocsProvider.changed(this); Transfers.signed(this, store.currentId()); looksee();
+                return state();
+            }
+            case "switch": store.current(a.getString("id")); pool.execute(new Runnable() { public void run() { route(); } }); return state();
+            case "name": for (Iterator<String> i = a.keys(); i.hasNext(); ) { String k = i.next(); if (k.equals("name") || k.equals("model") || k.equals("macs")) store.set(a.getString("id"), k, a.get(k)); } return state();
+            case "leave": { String id = a.getString("id"); int n = 0, k = 0; JSONArray l = Pairs.list(this); for (int i = 0; i < l.length(); i++) if (id.equals(l.optJSONObject(i).optString("nas"))) n++; l = Offline.list(this); for (int i = 0; i < l.length(); i++) if (id.equals(l.optJSONObject(i).optString("nas"))) k++; return new JSONObject().put("pairs", n).put("offline", k).put("edits", Edits.waiting(this, id)).put("transfers", Transfers.left(id)); }
+            case "remove": case "logout": {
+                String id = a.getString("id");
+                if (id.equals(Backup.prefs(this).getString("nas", "")) && Backup.prefs(this).getBoolean("on", false)) Backup.configure(this, Backup.json(this).put("on", false), id);
+                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Past.file(getFilesDir(), id).delete();
+                Syno s = store.forget(id); final Syno gone = s; runOnUiThread(new Runnable() { public void run() { if (gone != null && !MusicService.list.isEmpty() && MusicService.list.get(0).api == gone) MusicService.command("stop", 0); } }); if (m.equals("remove")) store.remove(id);
+                DocsProvider.changed(this); StatusWidget.draw(this);
+                if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) s.logout();
+                return state();
+            }
+            case "has": return new JSONObject().put("yes", need().has(a.getString("api")));
+            case "thumbTest": {
+                File dir = new File(getCacheDir(), "thumbs"); String space = a.isNull("space") ? null : a.getString("space");
+                return new JSONObject().put("bytes", Thumbs.get(need(), dir, space, a.getString("size"), a.getString("key"), a.getString("id")).length());
+            }
+            case "verify": check(); return null; // the finger of the owner, without changing anything
+            case "phoneDo": { boolean v = a.getBoolean("video"); Uri u = Pics.media(a.getLong("id"), v); String t = getContentResolver().getType(u); if (t == null) t = v ? "video/*" : "image/*"; Intent i = a.getString("how").equals("share") ? new Intent(Intent.ACTION_SEND).setType(t).putExtra(Intent.EXTRA_STREAM, u) : new Intent(Intent.ACTION_VIEW).setDataAndType(u, t); i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", u)); final Intent go = a.getString("how").equals("share") ? Intent.createChooser(i, null) : i; runOnUiThread(new Runnable() { public void run() { try { startActivity(go); } catch (ActivityNotFoundException e) { emit("noapp", "\"снимок\""); } } }); return null; }
+            case "phonePick": { JSONArray l = a.getJSONArray("items"); List<Integer> ids = new ArrayList<Integer>(); for (int i = 0; i < l.length(); i++) add(Pics.media(l.getJSONArray(i).getLong(0), l.getJSONArray(i).getBoolean(1)), ids); return describe(ids); }
+            case "lock": { // turned on and off only after the check itself has passed
+                final boolean on = a.getBoolean("on"); check();
+                app().edit().putBoolean("lock", on).commit(); unlocked = true;
+                runOnUiThread(new Runnable() { public void run() { secure(); } }); return appState();
+            }
+            case "docs": app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
+            case "offAdd": Offline.add(this, store.currentId(), a.getString("path")); askNotes(); Offline.inApp(getApplicationContext()); return Offline.json(this);
+            case "offRemove": Offline.remove(this, store.currentId(), a.getString("path")); return Offline.json(this);
+            case "offSync": Offline.inApp(getApplicationContext()); return Offline.json(this);
+            case "offStop": Offline.stop = true; return null;
+            case "offList": return Offline.browse(this, store.currentId(), a.getString("path"));
+            case "offOpen": {
+                File f = Offline.local(this, store.currentId(), a.getString("path")); if (f == null || !f.isFile()) throw new FileNotFoundException();
+                final Transfers.T t = new Transfers.T(); t.kind = a.getString("how"); t.name = f.getName(); t.result = f;
+                runOnUiThread(new Runnable() { public void run() { launch(t); } }); return null;
+            }
+            case "scanShoot": {
+                final File f = new File(OpenProvider.scans(this), UUID.randomUUID() + ".shot"); f.getParentFile().mkdirs(); f.createNewFile(); app().edit().putString("shot", f.getName()).commit();
+                Uri u = OpenProvider.uri(this, f); final Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", u));
+                runOnUiThread(new Runnable() { public void run() { try { startActivityForResult(i, SHOT); } catch (ActivityNotFoundException e) { emit("nocamera", "null"); } } }); return null;
+            }
+            case "scanPick": pick("pages"); return null;
+            case "scanDrop": new File(OpenProvider.scans(this), a.getString("id")).delete(); return null;
+            case "scanSave": {
+                JSONArray l = a.getJSONArray("pages"); List<Scan.Page> pages = new ArrayList<Scan.Page>();
+                for (int i = 0; i < l.length(); i++) { Scan.Page p = new Scan.Page(); Bitmap b = flat(l.getJSONObject(i).getString("id"), l.getJSONObject(i).getJSONArray("corners"), l.getJSONObject(i).getString("mode"), 2200); p.w = b.getWidth(); p.h = b.getHeight(); p.jpeg = jpeg(b, "bw".equals(l.getJSONObject(i).getString("mode")) ? 60 : 78); b.recycle(); pages.add(p); }
+                File f = new File(new File(OpenProvider.out(this), String.valueOf(System.nanoTime())), Transfers.clean(a.getString("name"))); f.getParentFile().mkdirs();
+                OutputStream o = new BufferedOutputStream(new FileOutputStream(f)); try { Scan.pdf(pages, o); } finally { o.close(); }
+                for (int i = 0; i < l.length(); i++) new File(OpenProvider.scans(this), l.getJSONObject(i).getString("id")).delete();
+                List<Integer> ids = new ArrayList<Integer>(); put(OpenProvider.uri(this, f), f.getName(), "", f.length(), System.currentTimeMillis(), "application/pdf", ids); return describe(ids);
+            }
+            case "watch": {
+                WatchJob.configure(this, a); if (a.optBoolean("on")) askNotes();
+                return WatchJob.json(this);
+            }
+            case "textGet": {
+                Syno s = need(); String p = a.getString("path"); long mt = Edits.mtime(s, p); final ByteArrayOutputStream o = new ByteArrayOutputStream();
+                s.download(p, o, new Syno.Progress() { public void at(long d) throws IOException { if (d > 2000000) throw new IOException("BIGTEXT"); } }); return Text.read(o.toByteArray()).put("mtime", mt);
+            }
+            case "textPut": { // mtime: what the file was like when it was opened; 0 for a new file, -1 to write over anything
+                Syno s = need(); String p = a.getString("path"); long mt = a.getLong("mtime"); final byte[] b = Text.write(a.getString("text"), a.getString("enc"), a.optBoolean("bom"), a.optBoolean("crlf"));
+                if (mt >= 0) { long is = 0; try { is = Edits.mtime(s, p); } catch (Syno.ApiError e) { if (e.code != 408) throw e; if (mt > 0) is = mt; } if (is != mt) { if (is > 0 && s.same(p, Twin.md5(new Syno.Source() { public InputStream open() { return new ByteArrayInputStream(b); } }, b.length, new Syno.Progress() { public void at(long d) { } }))) return new JSONObject().put("mtime", is); throw new IOException("CLASH"); } }
+                int cut = p.lastIndexOf('/'); s.upload(p.substring(0, cut), p.substring(cut + 1), b.length, 0, true, new Syno.Source() { public InputStream open() { return new ByteArrayInputStream(b); } }, new Syno.Progress() { public void at(long d) { } }); return new JSONObject().put("mtime", Edits.mtime(s, p));
+            }
+            case "music": {
+                JSONArray l = a.getJSONArray("items"); final List<MusicService.Track> t = new ArrayList<MusicService.Track>(); Syno s = need(); for (int i = 0; i < l.length(); i++) { MusicService.Track x = new MusicService.Track(); x.api = s; x.path = l.getJSONObject(i).getString("path"); x.name = l.getJSONObject(i).getString("name"); t.add(x); }
+                final int from = a.getInt("at"); final boolean mix = a.optBoolean("shuffle"); askNotes(); runOnUiThread(new Runnable() { public void run() { MusicService.start(getApplicationContext(), t, from, mix); } }); return null;
+            }
+            case "musicDo": { final String c = a.getString("cmd"); final int v = a.optInt("v"); runOnUiThread(new Runnable() { public void run() { MusicService.command(c, v); } }); return null; }
+            case "musicList": { final JSONArray o = new JSONArray(); final CountDownLatch w = new CountDownLatch(1); runOnUiThread(new Runnable() { public void run() { for (MusicService.Track t : MusicService.list) o.put(t.title != null ? t.title : t.name); w.countDown(); } }); w.await(3, TimeUnit.SECONDS); return o; }
+            case "pin": { // a shortcut on the home screen
+                Object sm = getSystemService("shortcut"); Class<?> C = Class.forName("android.content.pm.ShortcutInfo"), M = sm.getClass(); if (!Boolean.TRUE.equals(M.getMethod("isRequestPinShortcutSupported").invoke(sm))) return false;
+                return M.getMethod("requestPinShortcut", C, android.content.IntentSender.class).invoke(sm, shortcut(a), null);
+            }
+            case "pins": { // the list under a long press on the app icon
+                Object sm = getSystemService("shortcut"); JSONArray l = a.getJSONArray("items"); List<Object> s = new ArrayList<Object>(); for (int i = 0; i < l.length() && i < 4; i++) s.add(shortcut(l.getJSONObject(i))); sm.getClass().getMethod("setDynamicShortcuts", List.class).invoke(sm, s); return null;
+            }
+            case "live": return Status.live(this);
+            case "liveDemo": askNotes(); Status.demo(this); return null;
+            case "liveOpen": runOnUiThread(new Runnable() { public void run() { Status.settings(MainActivity.this); } }); return null;
+            case "watchNow": return new JSONObject().put("found", WatchJob.look(this));
+            case "ssh": {
+                Ssh old = ssh; ssh = null; if (old != null) old.close();
+                Syno s = need(); if (s.relayed()) throw new IOException("QUICK ssh"); String id = store.currentId(); JSONObject o = store.find(id); final Semaphore room = new Semaphore(8); ttyRoom = room;
+                String known = a.isNull("trust") ? o.optString("sshKey", null) : a.getString("trust"), pw = a.isNull("pass") ? store.password(id) : a.getString("pass");
+                if (pw == null) return new JSONObject().put("need", "pass");
+                try {
+                    ssh = new Ssh(Ssh.reach(s.hosts(), a.getInt("port")), a.getInt("port"), o.getString("user"), pw, known, a.getInt("cols"), a.getInt("rows"), new Ssh.Out() {
+                        public void text(String t) throws InterruptedException { room.tryAcquire(5, TimeUnit.SECONDS); emit("tty", JSONObject.quote(t)); } // waits until the page has drawn enough
+                        public void closed(String why) { if (ttyRoom == room) emit("ttyEnd", JSONObject.quote(why)); }
+                    });
+                } catch (Ssh.KeyError e) { return new JSONObject().put("need", e.changed ? "changed" : "key").put("fp", e.fp).put("type", e.type); }
+                catch (Ssh.AuthError e) { return new JSONObject().put("need", "pass").put("wrong", true); }
+                if (!a.isNull("trust")) store.set(id, "sshKey", a.getString("trust"));
+                return new JSONObject();
+            }
+            case "sshProbe": { Syno s = need(); if (s.relayed()) throw new IOException("QUICK ssh"); return Ssh.probe(Ssh.reach(s.hosts(), a.getInt("port")), a.getInt("port")); }
+            case "ttyIn": { Ssh t = ssh; if (t != null) t.write(a.getString("s")); return null; }
+            case "ttyAck": { Semaphore r = ttyRoom; if (r != null) r.release(); return null; }
+            case "ttySize": { Ssh t = ssh; if (t != null) t.size(a.getInt("cols"), a.getInt("rows")); return null; }
+            case "sshEnd": { Ssh t = ssh; ssh = null; ttyRoom = null; if (t != null) t.close(); return null; }
+            case "home": { // a new home address: kept only if it answers as the same NAS
+                Syno s = need(); String id = store.currentId(), url = a.isNull("url") ? null : a.getString("url"), pin = a.isNull("pin") ? null : a.getString("pin"), old = store.find(id).optString("home", null), oldPin = store.find(id).optString("homePin", null);
+                s.home(url, pin);
+                try { s.checkHome(); } catch (IOException e) { s.home(old, oldPin); throw e; }
+                store.home(id, url, pin); route(); return state().put("sure", s.proved());
+            }
+            case "quick": { // a QuickConnect ID as a reserve: kept only if the NAS is found through it
+                String id = store.currentId(), q = a.isNull("id") ? null : Quick.id(a.getString("id")), was = store.find(id).optString("qc", null); Syno s = need(); if (!a.isNull("id") && q == null) throw new IOException("QUICK noid");
+                s.quick(q); boolean relay = false; if (q != null) try { relay = s.seekNow(); } catch (IOException e) { s.quick(was); throw e; }
+                store.quick(id, q); tell(s); return state().put("relay", relay);
+            }
+            case "alive": return Lan.alive(a.getString("url"));
+            case "scan": { List<String> l = Lan.scan(); return new JSONArray(l); }
+            case "wake": { JSONArray l = a.getJSONArray("macs"); List<String> k = new ArrayList<String>(); for (int i = 0; i < l.length(); i++) k.add(l.getString(i)); Lan.wake(k); return null; }
+            case "peekOff": { final int n = a.getInt("id"); synchronized (this) { if (n != peekNo) return null; Stream.unpeek(); } runOnUiThread(new Runnable() { public void run() { if (n == peekNo) peek.close(); } }); return null; } // a late goodbye must not close the next one
+            case "peekDo": { final String d = a.getString("do"); final int to = a.optInt("to"), no = a.optInt("n"); runOnUiThread(new Runnable() { public void run() { peek.act(no, d, to); } }); return null; }
+            case "peekAt": { final int n = a.getInt("id"), no = a.optInt("n"); JSONArray l = a.getJSONArray("r"); final int[] to = new int[8]; for (int i = 0; i < 8; i++) to[i] = l.getInt(i); runOnUiThread(new Runnable() { public void run() { peek.move(n, no, to); } }); return null; }
+            case "peek": case "play": {
+                JSONObject o = a.getJSONObject("item"); Stream.Entry e = new Stream.Entry(); e.api = need(); e.mime = OpenProvider.mime(o.getString("name")); e.ver = 2;
+                if (o.has("space")) { e.name = o.getString("space") + ".Download"; e.ver = 1; e.params = Syno.photoParams(o.getLong("unit"), o.optString("key")); }
+                else { e.name = "SYNO.FileStation.Download"; e.params = Syno.fileParams(o.getString("path")); }
+                if (m.equals("peek")) { final String u; final Stream.Entry it = e; synchronized (this) { int no = a.getInt("id"); if (no < peekNo) throw new IOException("OLD"); peekNo = no; u = Stream.peek(e, Transfers.clean(o.getString("name"))); } final int n = a.getInt("id"), from = a.optInt("at"); final boolean film = a.optBoolean("film"), phone = a.optBoolean("phone"), soft = a.optBoolean("soft");
+                    runOnUiThread(new Runnable() { public void run() { if (isDestroyed() || n != peekNo) return; if (phone) peek.open(n, it, film, from, soft); else peek.close(); } }); return u; }
+                final long at = a.optLong("at");
+                final String url = Stream.add(e, Transfers.clean(o.getString("name"))), title = o.getString("name");
+                if (a.optBoolean("vlc") && vlc()) { runOnUiThread(new Runnable() { public void run() { Stream.seen = System.currentTimeMillis(); TransferService.start(MainActivity.this); try { startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*").setPackage(VLC).putExtra("title", title).putExtra("position", at)); } catch (ActivityNotFoundException x) { startActivity(new Intent(MainActivity.this, PlayerActivity.class).putExtra("url", url)); } } }); return null; }
+                final Intent i = new Intent(this, PlayerActivity.class).putExtra("url", url).putExtra("at", (int) at);
+                runOnUiThread(new Runnable() { public void run() { startActivity(i); } });
+                return null;
+            }
+            case "backup": Backup.configure(this, a, store.currentId()); if (a.getBoolean("on")) { askNotes(); Backup.inApp(getApplicationContext(), false); } return Backup.json(this);
+            case "backupNow": askNotes(); Backup.inApp(getApplicationContext(), true); return null;
+            case "battery": runOnUiThread(new Runnable() { public void run() { for (Intent i : new Intent[] { new Intent("android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", Uri.parse("package:" + getPackageName())), new Intent("android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS") }) try { startActivity(i); return; } catch (RuntimeException e) { } } }); return null;
+            case "backupGet": return Backup.json(this);
+            case "backupStop": Backup.halt(); return null;
+            case "media": {
+                final String[] p = Build.VERSION.SDK_INT >= 33 ? new String[] { "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.ACCESS_MEDIA_LOCATION", Build.VERSION.SDK_INT >= 34 ? "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" : "android.permission.ACCESS_MEDIA_LOCATION" }
+                    : new String[] { "android.permission.READ_EXTERNAL_STORAGE", "android.permission.ACCESS_MEDIA_LOCATION" };
+                runOnUiThread(new Runnable() { public void run() { requestPermissions(p, 8); } });
+                return null;
+            }
+            case "buzz": runOnUiThread(new Runnable() { public void run() { web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); } }); return null;
+            case "ping": { // while the page has no connection it asks every few seconds
+                Syno s = need(); List<HttpURLConnection> old = s.underWay(); if (!s.alive()) return false; sure(s); tell(s);
+                if (a.optBoolean("down")) { s.drop(old); Transfers.revive(getApplicationContext()); } return true;
+            }
+            case "api": {
+                Map<String, String> p = new LinkedHashMap<String, String>();
+                JSONObject q = a.getJSONObject("params");
+                for (Iterator<String> i = q.keys(); i.hasNext(); ) { String k = i.next(); p.put(k, q.getString(k)); }
+                Syno s = need(); JSONObject r; try { r = a.optBoolean("secret") ? s.callSafe(a.getString("api"), a.getInt("version"), a.getString("method"), p) : s.call(a.getString("api"), a.getInt("version"), a.getString("method"), p); } finally { tell(s); }
+                if (s.due() && looking.compareAndSet(false, true)) pool.execute(new Runnable() { public void run() { try { route(); } finally { looking.set(false); } } });
+                if (a.getString("api").equals("SYNO.Storage.CGI.Storage")) StatusWidget.report(this, store.currentId(), r);
+                return r;
+            }
+            case "text": { // DSM answers some long jobs with their output instead of JSON
+                Map<String, String> p = new LinkedHashMap<String, String>(); JSONObject q = a.getJSONObject("params"); for (Iterator<String> i = q.keys(); i.hasNext(); ) { String k = i.next(); p.put(k, q.getString(k)); } return new JSONObject().put("text", need().text(a.getString("api"), a.getInt("version"), a.getString("method"), p));
+            }
+            case "free": Free.scan(getApplicationContext(), need(), a.getInt("days"), a.getBoolean("camera")); askNotes(); return Free.json();
+            case "freeStop": Free.stop = true; return null;
+            case "freeDelete": {
+                final android.app.PendingIntent p = Free.request(this, a.getBoolean("trash")); if (p == null) return Free.json();
+                runOnUiThread(new Runnable() { public void run() { try { startIntentSenderForResult(p.getIntentSender(), FREED, null, 0, 0, 0); } catch (IntentSender.SendIntentException e) { emit("freed", "null"); } } }); return null;
+            }
+            case "contacts": Contacts.configure(this, a.getBoolean("on"), store.currentId(), a.getString("dir")); return Contacts.json(this);
+            case "contactsAsk": runOnUiThread(new Runnable() { public void run() { requestPermissions(new String[] { "android.permission.READ_CONTACTS" }, 9); } }); return null;
+            case "contactsNow": Contacts.configure(this, Contacts.json(this).getBoolean("on"), store.currentId(), a.getString("dir")); Contacts.save(this, need(), a.getString("dir")); return Contacts.json(this);
+            case "shareText": { final Intent i = Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, a.getString("title")).putExtra(Intent.EXTRA_TEXT, a.getString("text")), null); runOnUiThread(new Runnable() { public void run() { startActivity(i); } }); return null; }
+            case "browse": {
+                Uri u = Uri.parse(a.getString("url")); String k = String.valueOf(u.getScheme()).toLowerCase(Locale.ROOT); if (!k.equals("http") && !k.equals("https") && !k.equals("mailto") && !k.equals("tel")) return null;
+                final Intent i = new Intent(k.equals("tel") ? Intent.ACTION_DIAL : k.equals("mailto") ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW, u); runOnUiThread(new Runnable() { public void run() { try { startActivity(i); } catch (ActivityNotFoundException e) { emit("noapp", JSONObject.quote("ссылку")); } } }); return null;
+            }
+            case "noteAttach": {
+                JSONObject src = picked.get(a.getInt("item")); if (src == null) throw new FileNotFoundException(); String mime = src.optString("mime");
+                return need().noteAttach(a.getJSONObject("data"), src.getString("name"), mime.length() > 0 ? mime : "application/octet-stream", bytes(a.getInt("item"), 40 << 20), a.isNull("ref") ? null : a.getString("ref"));
+            }
+            case "noteOpen": {
+                Transfers.T t = new Transfers.T(); t.kind = a.getString("how"); t.api = need(); t.note = a.getString("note"); t.key = a.getString("file"); t.name = a.getString("name"); t.path = "Заметка"; t.size = a.optLong("size", -1); askNotes(); Transfers.add(this, t); return null;
+            }
+            case "torrent": {
+                Map<String, String> f = new LinkedHashMap<String, String>(); if (a.optString("dest").length() > 0) f.put("destination", a.getString("dest"));
+                need().form("SYNO.DownloadStation.Task", 3, "create", false, f, new Syno.Part("file", picked.get(a.getInt("item")).getString("name"), "application/x-bittorrent", bytes(a.getInt("item"), 10 << 20))); return null;
+            }
+            case "set": return need().data(a.getString("api"), a.getInt("version"), a.getString("method"), a.getJSONObject("data"), a.optBoolean("secret"));
+            case "certImport": need().importCert(small(a.getInt("key")), small(a.getInt("cert")), a.isNull("inter") ? null : small(a.getInt("inter")), a.optString("id"), a.optString("desc"), a.optBoolean("def")); return null;
+            case "dsm": {
+                Syno s = need(); s.call("SYNO.DSM.Network", 1, "list", new LinkedHashMap<String, String>()); // makes sure the session is alive
+                final Intent i = new Intent(this, DsmActivity.class).putExtra("nas", store.currentId()).putExtra("at", s.desk()); if (a.has("arc")) i.putExtra("arc", a.getString("arc")).putExtra("dark", a.optBoolean("dark", true));
+                runOnUiThread(new Runnable() { public void run() { startActivity(i); } }); return null;
+            }
+            case "pick": pick(a.getString("kind")); return null;
+            case "upload": {
+                JSONArray l = a.getJSONArray("items"); askNotes();
+                for (int i = 0; i < l.length(); i++) {
+                    JSONObject o = l.getJSONObject(i), src = picked.get(o.getInt("id"));
+                    if (src == null) continue;
+                    Transfers.T t = new Transfers.T();
+                    t.kind = "up"; t.api = need(); t.uri = src.getString("uri"); t.size = src.getLong("size"); t.mtime = src.getLong("mtime");
+                    t.name = o.getString("name"); t.path = o.optString("dest"); t.overwrite = o.optBoolean("overwrite");
+                    if (o.has("space")) { t.space = o.getString("space"); t.dup = o.getString("dup"); }
+                    Transfers.add(this, t);
+                }
+                return null;
+            }
+            case "download": case "open": case "share": case "edit": {
+                JSONArray l = a.getJSONArray("items"); askNotes();
+                for (int i = 0; i < l.length(); i++) {
+                    JSONObject o = l.getJSONObject(i); Transfers.T t = new Transfers.T();
+                    t.kind = m.equals("download") ? "down" : m; t.api = need(); t.name = o.getString("name"); t.path = o.optString("path"); t.nas = store.currentId();
+                    if (o.has("space")) { t.space = o.getString("space"); t.unit = o.getLong("unit"); t.key = o.optString("key"); }
+                    t.dir = o.optBoolean("dir"); t.size = t.dir ? -1 : o.optLong("size", -1);
+                    Transfers.add(this, t);
+                }
+                return null;
+            }
+            case "pause": Transfers.pause(a.getInt("id")); return null;
+            case "resume": Transfers.resume(this, a.getInt("id")); return null;
+            case "limit": return Transfers.limit(this, a);
+            case "cancel": Transfers.cancel(a.getInt("id")); return null;
+            case "retry": Transfers.retry(this, a.getInt("id")); return null;
+            case "clear": Transfers.clear(); return null;
+            case "reopen": {
+                final Transfers.T t = Transfers.find(a.getInt("id"));
+                if (t == null || t.result == null || !t.result.exists()) throw new FileNotFoundException();
+                runOnUiThread(new Runnable() { public void run() { launch(t); } }); return null;
+            }
+            case "send": {
+                final Intent i = Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, a.getString("text")), null);
+                runOnUiThread(new Runnable() { public void run() { startActivity(i); } });
+                return null;
+            }
+            case "copy":
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("link", a.getString("text")));
+                return null;
+            case "bars": {
+                final int col = Color.parseColor(a.getString("color")); final boolean light = a.getBoolean("light");
+                runOnUiThread(new Runnable() { public void run() { root.setBackgroundColor(col); web.setBackgroundColor(col); look(light); } });
+                return null;
+            }
+        }
+        if (m.startsWith("pair") && !m.equals("pairs") || m.equals("arcSave")) askNotes();
+        Object r = Plus.call(getApplicationContext(), store, m.startsWith("pair") && !m.equals("pairAdd") || m.equals("arcLook") || m.equals("shade") || m.equals("past") || m.equals("tvs") || m.equals("castStop") ? null : need(), m, a); if (r != Plus.NO) return r;
+        throw new IllegalArgumentException(m);
+    }
+    /** Shortcuts came in API 25, the compile-time SDK is 23. The picture is drawn by the page. */
+    private Object shortcut(JSONObject o) throws Exception {
+        String g = o.getJSONObject("goto").toString(), label = o.getString("label"); byte[] p = android.util.Base64.decode(o.getString("icon"), android.util.Base64.DEFAULT); Bitmap b = BitmapFactory.decodeByteArray(p, 0, p.length); Class<?> B = Class.forName("android.content.pm.ShortcutInfo$Builder");
+        Object icon = android.graphics.drawable.Icon.class.getMethod("createWithAdaptiveBitmap", Bitmap.class).invoke(null, b), s = B.getConstructor(Context.class, String.class).newInstance(this, "p" + Integer.toHexString(g.hashCode()) + label.length()); if (label.length() > 40) label = label.substring(0, 40);
+        B.getMethod("setShortLabel", CharSequence.class).invoke(s, label); B.getMethod("setIcon", android.graphics.drawable.Icon.class).invoke(s, icon); B.getMethod("setIntent", Intent.class).invoke(s, new Intent(Intent.ACTION_VIEW).setClass(this, MainActivity.class).putExtra("goto", g).putExtra("key", key())); return B.getMethod("build").invoke(s);
+    }
+    private JSONObject state() throws JSONException { return new JSONObject().put("list", store.open()).put("current", store.currentId()); }
+    private Syno need() throws IOException { return store.syno(store.currentId()); }
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { if (code == 8) emit("media", String.valueOf(Backup.allowed(this))); if (code == 9) emit("contacts", String.valueOf(Contacts.allowed(this))); }
+    private static final String VLC = "org.videolan.vlc";
+    private boolean vlc() { try { getPackageManager().getPackageInfo(VLC, 0); return true; } catch (android.content.pm.PackageManager.NameNotFoundException e) { return false; } }
+    private void askNotes() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0)
+            runOnUiThread(new Runnable() { public void run() { requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 9); } });
+    }
+
+    // ---- document scanner
+
+    private static final List<String> scanned = new ArrayList<String>();
+    /** Turns a camera shot or a chosen picture into a page of sane size, upright, with its corners found. */
+    private void page(Uri u, File shot) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
+            InputStream i = getContentResolver().openInputStream(u); try { BitmapFactory.decodeStream(i, null, o); } finally { i.close(); }
+            o.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.max(o.outWidth, o.outHeight) / 2600))); o.inJustDecodeBounds = false;
+            i = getContentResolver().openInputStream(u); Bitmap b; try { b = BitmapFactory.decodeStream(i, null, o); } finally { i.close(); }
+            if (b == null) throw new IOException("NOT_IMAGE");
+            File copy = File.createTempFile("exif", null, getCacheDir()); int r = 0;
+            try { i = getContentResolver().openInputStream(u); try { OutputStream w = new FileOutputStream(copy); try { byte[] x = new byte[65536]; int n; while ((n = i.read(x)) > 0) w.write(x, 0, n); } finally { w.close(); } } finally { i.close(); } int x = new android.media.ExifInterface(copy.getPath()).getAttributeInt("Orientation", 1); r = x == 6 ? 90 : x == 3 ? 180 : x == 8 ? 270 : 0; }
+            catch (IOException e) { } finally { copy.delete(); }
+            float k = Math.min(1, 3200f / Math.max(b.getWidth(), b.getHeight())); Matrix m = new Matrix(); m.postScale(k, k); if (r != 0 && "image/jpeg".equals(o.outMimeType)) m.postRotate(r);
+            b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+            int w = 200, h = Math.max(1, Math.round(200f * b.getHeight() / b.getWidth())); int[] px = new int[w * h]; Bitmap.createScaledBitmap(b, w, h, true).getPixels(px, 0, w, 0, 0, w, h); float[] c = Scan.corners(px, w, h);
+            File f = new File(OpenProvider.scans(this), UUID.randomUUID() + ".jpg"); f.getParentFile().mkdirs(); OutputStream out = new FileOutputStream(f); try { out.write(jpeg(b, 90)); } finally { out.close(); }
+            JSONArray cs = new JSONArray(); for (float v : c) cs.put(v);
+            String j = new JSONObject().put("id", f.getName()).put("w", b.getWidth()).put("h", b.getHeight()).put("corners", cs).toString();
+            synchronized (incoming) { if (!ready) { synchronized (scanned) { scanned.add(j); } return; } } emit("scanPage", j);
+        } catch (Exception e) { emit("scanFail", JSONObject.quote(Errors.of(e))); } catch (OutOfMemoryError e) { emit("scanFail", "\"other:memory\""); }
+        finally { if (shot != null) shot.delete(); }
+    }
+    private static byte[] jpeg(Bitmap b, int q) { ByteArrayOutputStream o = new ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, q, o); return o.toByteArray(); }
+    /** Cuts the sheet out along its corners and straightens the perspective. */
+    private Bitmap flat(String id, JSONArray c, String mode, int max) throws Exception {
+        File f = new File(OpenProvider.scans(this), new File(id).getName()); BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true; BitmapFactory.decodeFile(f.getPath(), o);
+        o.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.max(o.outWidth, o.outHeight) / max))); o.inJustDecodeBounds = false; Bitmap b = BitmapFactory.decodeFile(f.getPath(), o); if (b == null) throw new FileNotFoundException();
+        float[] s = new float[8]; for (int i = 0; i < 8; i++) s[i] = (float) c.getDouble(i) * (i % 2 == 0 ? b.getWidth() : b.getHeight());
+        double w = Math.max(Math.hypot(s[2] - s[0], s[3] - s[1]), Math.hypot(s[4] - s[6], s[5] - s[7])), h = Math.max(Math.hypot(s[6] - s[0], s[7] - s[1]), Math.hypot(s[4] - s[2], s[5] - s[3])), k = Math.min(1, max / Math.max(w, h));
+        int W = Math.max(16, (int) (w * k)), H = Math.max(16, (int) (h * k)); Matrix m = new Matrix(); if (!m.setPolyToPoly(s, 0, new float[] { 0, 0, W, 0, W, H, 0, H }, 0, 4)) throw new IOException("NOT_IMAGE");
+        Bitmap r = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); new Canvas(r).drawBitmap(b, m, new Paint(Paint.FILTER_BITMAP_FLAG)); b.recycle();
+        if (!mode.equals("photo")) { int[] px = new int[W * H]; r.getPixels(px, 0, W, 0, 0, W, H); Scan.clean(px, W, H, mode.equals("bw")); r.setPixels(px, 0, W, 0, 0, W, H); }
+        return r;
+    }
+
+    // ---- lock
+
+    private interface Answer { void done(String err); }
+    private static final class Refused extends IOException { Refused(String m) { super(m); } }
+    private static boolean unlocked; private static long leftAt; private boolean asking, askNow; private View cover;
+    private SharedPreferences app() { return getSharedPreferences("app", MODE_PRIVATE); }
+    private JSONObject appState() throws JSONException { return new JSONObject().put("lock", app().getBoolean("lock", false)).put("docs", app().getBoolean("docs", false)); }
+    /** With the lock on, the app is blank in the list of recent apps and cannot be captured. */
+    private void secure() { if (app().getBoolean("lock", false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE); }
+    private void ask(final Answer to) {
+        android.hardware.biometrics.BiometricPrompt.Builder b = new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Полка");
+        if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(0xFF | 0x8000); else b.setDeviceCredentialAllowed(true); // fingerprint or face, else the PIN of the phone
+        b.build().authenticate(new CancellationSignal(), new Executor() { public void execute(Runnable r) { runOnUiThread(r); } }, new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+            @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r) { to.done(""); }
+            @Override public void onAuthenticationError(int code, CharSequence t) { to.done(code == 14 || code == 11 || code == 12 ? "nolock" : "lock"); }
+        });
+    }
+    private void check() throws Exception {
+        final SynchronousQueue<String> q = new SynchronousQueue<String>();
+        runOnUiThread(new Runnable() { public void run() { ask(new Answer() { public void done(final String err) { pool.execute(new Runnable() { public void run() { try { q.offer(err, 5, TimeUnit.SECONDS); } catch (InterruptedException e) { } } }); } }); } });
+        String err = q.poll(3, TimeUnit.MINUTES); if (err == null) err = "lock"; if (err.length() > 0) throw new Refused(err);
+    }
+    private JSONObject after;
+    /** Locked, or about to be locked: this is asked before onStart as well. */
+    private boolean shut() { return app().getBoolean("lock", false) && (cover != null || !unlocked || !Status.front && SystemClock.elapsedRealtime() - leftAt >= 60000); }
+    private void go(JSONObject o) { synchronized (incoming) { if (!ready) { jump = o; return; } } emit("jump", o.toString()); }
+    private void unlock() {
+        if (asking || cover == null) return; asking = true;
+        ask(new Answer() { public void done(String err) { asking = false;
+            if (err.equals("nolock")) app().edit().putBoolean("lock", false).commit(); // the phone itself has no lock any more, there is nothing to check against
+            else if (err.length() > 0) return;
+            unlocked = true; leftAt = SystemClock.elapsedRealtime(); if (cover != null) root.removeView(cover); cover = null; web.setVisibility(View.VISIBLE); peek.cover(false); secure(); JSONObject o = after; after = null; if (o != null) go(o);
+        } });
+    }
+    @Override protected void onStart() {
+        super.onStart(); Status.front = true; Backup.schedule(this); Watcher.keep(this); Backup.auto(getApplicationContext()); secure();
+        if (!app().getBoolean("lock", false) || asking || (unlocked && SystemClock.elapsedRealtime() - leftAt < 60000)) return;
+        unlocked = false; web.setVisibility(View.INVISIBLE); peek.cover(true); askNow = true; if (cover != null) return;
+        android.widget.Button b = new android.widget.Button(this); b.setText("Открыть Полку"); b.setAllCaps(false); b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { unlock(); } });
+        cover = b; root.addView(b, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    }
+    @Override protected void onStop() { super.onStop(); peek.pause(); Status.front = false; if (unlocked) leftAt = SystemClock.elapsedRealtime(); }
+
+    // ---- choosing files on the phone
+
+    /** A key or a certificate the user chose; anything larger is some other file. */
+    private byte[] small(int id) throws Exception { return bytes(id, 131072); }
+    private byte[] bytes(int id, int max) throws Exception {
+        JSONObject o = picked.get(id); if (o == null) throw new FileNotFoundException();
+        InputStream in = getContentResolver().openInputStream(Uri.parse(o.getString("uri"))); if (in == null) throw new FileNotFoundException();
+        ByteArrayOutputStream b = new ByteArrayOutputStream(); byte[] t = new byte[8192]; int n;
+        try { while ((n = in.read(t)) > 0) { b.write(t, 0, n); if (b.size() > max) throw new IOException("BIGKEY"); } } finally { in.close(); }
+        return b.toByteArray();
+    }
+    private void pick(final String kind) {
+        final Intent i; final int code;
+        if (kind.equals("folder")) { i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE); code = FOLDER; } else if (kind.equals("tree")) { i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION); code = TREE; }
+        else {
+            code = kind.equals("pages") ? PAGES : FILES;
+            if ((kind.equals("photos") || kind.equals("pages")) && Build.VERSION.SDK_INT >= 33)
+                i = new Intent("android.provider.action.PICK_IMAGES").putExtra("android.provider.extra.PICK_IMAGES_MAX", 100);
+            else if (kind.equals("other")) {
+                // GET_CONTENT with a chooser lists every installed file manager.
+                Intent g = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                i = Intent.createChooser(g, "Чем выбрать файлы");
+            } else {
+                i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                if (kind.equals("photos")) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "image/*", "video/*" });
+            }
+        }
+        runOnUiThread(new Runnable() { public void run() {
+            try { startActivityForResult(i, code); } catch (ActivityNotFoundException e) { emit("nopicker", "null"); }
+        } });
+    }
+    @Override protected void onActivityResult(final int code, int res, final Intent d) {
+        super.onActivityResult(code, res, d);
+        if (code == SHOT) {
+            final File f = new File(OpenProvider.scans(this), new File(app().getString("shot", "none")).getName());
+            if (res != RESULT_OK || f.length() == 0) { f.delete(); return; }
+            pool.execute(new Runnable() { public void run() { page(Uri.fromFile(f), f); } }); return;
+        }
+        if (code == FREED) { try { emit("freed", res == RESULT_OK ? Free.removed().toString() : "null"); } catch (JSONException e) { } return; }
+        if (code == TREE) { if (res != RESULT_OK || d == null || d.getData() == null) return; final Uri t = d.getData(); try { getContentResolver().takePersistableUriPermission(t, 3); } catch (SecurityException e) { emit("treefail", "null"); return; } pool.execute(new Runnable() { public void run() { String n = "Папка"; try { n = title(DocumentsContract.buildDocumentUriUsingTree(t, DocumentsContract.getTreeDocumentId(t))); } catch (RuntimeException e) { } try { emit("tree", new JSONObject().put("uri", t.toString()).put("name", n).toString()); } catch (JSONException e) { } } }); return; }
+        if (res != RESULT_OK || d == null) { if (code == FILES || code == FOLDER) emit("picknone", "null"); return; }
+        if (code == PAGES) { pool.execute(new Runnable() { public void run() { for (Uri u : uris(d)) if ("content".equals(u.getScheme())) page(u, null); } }); return; }
+        emit("picking", "null");
+        pool.execute(new Runnable() { public void run() {
+            List<Integer> ids = new ArrayList<Integer>();
+            try {
+                if (code == FOLDER) {
+                    Uri tree = d.getData(); String root = DocumentsContract.getTreeDocumentId(tree);
+                    walk(tree, root, title(DocumentsContract.buildDocumentUriUsingTree(tree, root)), ids);
+                } else for (Uri u : uris(d)) add(u, ids);
+            } catch (Exception e) { emit("pickfail", JSONObject.quote(Errors.of(e))); }
+            deliver(ids, "picked");
+        } });
+    }
+    private static List<Uri> uris(Intent d) {
+        List<Uri> l = new ArrayList<Uri>(); ClipData c = d.getClipData();
+        if (c != null) for (int i = 0; i < c.getItemCount(); i++) { if (c.getItemAt(i).getUri() != null) l.add(c.getItemAt(i).getUri()); }
+        else if (d.getData() != null) l.add(d.getData());
+        return l;
+    }
+    /** Any app may open this screen, so a jump without this word, which only our own shortcuts carry, never runs a command unasked. */
+    private String key() { SharedPreferences p = getSharedPreferences("key", MODE_PRIVATE); synchronized (MainActivity.class) { String k = p.getString("k", null); if (k == null) { byte[] b = new byte[16]; new java.security.SecureRandom().nextBytes(b); k = android.util.Base64.encodeToString(b, 11); p.edit().putString("k", k).commit(); } return k; } }
+    /** Files shared to the app from other apps, and taps on the notification. */
+    private void take(final Intent i) {
+        if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (i.hasExtra("tab")) { String to = i.getStringExtra("tab"); startTab = Arrays.asList("nas", "files", "photos", "notes").contains(to) ? to : "transfers"; emit("tab", JSONObject.quote(startTab)); }
+        if (i.hasExtra("goto")) { try { JSONObject o = new JSONObject(i.getStringExtra("goto")); if (!key().equals(i.getStringExtra("key"))) o.put("ask", true); else o.remove("ask"); if (shut()) { after = o; return; } go(o); } catch (Exception e) { } return; }
+        String a = i.getAction(); if (a == null) return;
+        final List<Uri> l = new ArrayList<Uri>();
+        try { // a link or a piece of text: the page asks what to do with it
+            String t = a.equals(Intent.ACTION_VIEW) && i.getData() != null && "magnet".equals(i.getData().getScheme()) ? i.getDataString() : a.equals(Intent.ACTION_SEND) && !i.hasExtra(Intent.EXTRA_STREAM) ? i.getStringExtra(Intent.EXTRA_TEXT) : null;
+            if (t != null && t.length() > 0) { String h = i.getStringExtra(Intent.EXTRA_SUBJECT); JSONObject o = new JSONObject().put("text", t.length() > 200000 ? t.substring(0, 200000) : t).put("title", h == null ? "" : h); synchronized (incoming) { if (!ready) { clip = o; return; } } emit("clip", o.toString()); return; }
+        } catch (JSONException e) { return; } catch (RuntimeException e) { return; }
+        try {
+            if (a.equals(Intent.ACTION_SEND)) { Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM); if (u != null) l.add(u); }
+            else if (a.equals(Intent.ACTION_SEND_MULTIPLE)) { List<Uri> m = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM); if (m != null) l.addAll(m); }
+        } catch (RuntimeException e) { return; }
+        if (l.isEmpty()) return;
+        pool.execute(new Runnable() { public void run() {
+            List<Integer> ids = new ArrayList<Integer>();
+            for (Uri u : l) try { add(u, ids); } catch (Exception e) { }
+            deliver(ids, "shared");
+        } });
+    }
+    private void deliver(List<Integer> ids, String how) {
+        try { synchronized (incoming) { if (!ready) { incoming.addAll(ids); return; } } emit(how, describe(ids).toString()); }
+        catch (JSONException e) { }
+    }
+    private static JSONArray describe(List<Integer> ids) throws JSONException {
+        JSONArray a = new JSONArray();
+        for (int id : ids) {
+            JSONObject s = picked.get(id);
+            if (s != null) a.put(new JSONObject().put("id", id).put("name", s.getString("name")).put("rel", s.getString("rel"))
+                .put("size", s.getLong("size")).put("mtime", s.getLong("mtime")).put("mime", s.optString("mime")));
+        }
+        return a;
+    }
+    private static void put(Uri u, String name, String rel, long size, long mtime, String mime, List<Integer> ids) throws JSONException {
+        int id; synchronized (picked) { id = nextPick++; }
+        picked.put(id, new JSONObject().put("uri", u.toString()).put("name", Transfers.clean(name)).put("rel", rel)
+            .put("size", size).put("mtime", mtime).put("mime", mime == null ? "" : mime));
+        ids.add(id);
+    }
+    private String title(Uri u) {
+        Cursor c = getContentResolver().query(u, new String[] { "_display_name" }, null, null, null);
+        try { return c != null && c.moveToFirst() && c.getString(0) != null ? Transfers.clean(c.getString(0)) : "folder"; } finally { if (c != null) c.close(); }
+    }
+    private void add(Uri u, List<Integer> ids) throws Exception {
+        // Only content:// is accepted: a file:// from another app could point into this app's own storage.
+        if (!"content".equals(u.getScheme()) || "ru.polka.nas.open".equals(u.getAuthority())) return;
+        String name = null; long size = -1, mtime = 0;
+        Cursor c = getContentResolver().query(u, null, null, null, null);
+        if (c != null) try {
+            if (c.moveToFirst()) {
+                int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME), z = c.getColumnIndex(OpenableColumns.SIZE);
+                int lm = c.getColumnIndex("last_modified"), dt = c.getColumnIndex("datetaken"), dm = c.getColumnIndex("date_modified");
+                if (n >= 0) name = c.getString(n);
+                if (z >= 0 && !c.isNull(z)) size = c.getLong(z);
+                if (lm >= 0) mtime = c.getLong(lm); else if (dt >= 0) mtime = c.getLong(dt); else if (dm >= 0) mtime = c.getLong(dm) * 1000;
+            }
+        } finally { c.close(); }
+        if (name == null) name = u.getLastPathSegment() == null ? "file" : u.getLastPathSegment();
+        if (size == 0) size = -1; // many providers say 0 when they mean "unknown"
+        put(u, name, "", size, mtime, getContentResolver().getType(u), ids);
+    }
+    private void walk(Uri tree, String doc, String rel, List<Integer> ids) throws JSONException {
+        Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc),
+            new String[] { "document_id", "_display_name", "mime_type", "_size", "last_modified" }, null, null, null);
+        if (c == null) return;
+        try {
+            while (c.moveToNext()) {
+                String n = Transfers.clean(String.valueOf(c.getString(1)));
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) walk(tree, c.getString(0), rel + "/" + n, ids);
+                else put(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)), n, rel, c.isNull(3) ? -1 : c.getLong(3), c.getLong(4), c.getString(2), ids);
+            }
+        } finally { c.close(); }
+    }
+
+    // ---- pages and pictures for the WebView; nothing here reaches the network except thumbnails from the NAS
+
+    private static WebResourceResponse res(String mime, InputStream in) { return new WebResourceResponse(mime, mime.startsWith("text") ? "utf-8" : null, in); }
+    private WebResourceResponse serve(Uri u) {
+        WebResourceResponse none = new WebResourceResponse("text/plain", "utf-8", 404, "Not found", new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+        if (Stream.ours(u.toString())) return null; // the preview reads from the relay of this very app
+        if (!u.toString().startsWith(ORIGIN)) return none;
+        try {
+            String p = u.getPath();
+            if (p.equals("/thumb") || p.equals("/photo")) return res("image/jpeg", thumb(u, p.equals("/photo")));
+            if (p.equals("/pdf")) return res("image/jpeg", new FileInputStream(Pics.pdf(getApplicationContext(), need(), new File(getCacheDir(), "thumbs"), u.getQueryParameter("p"), u.getQueryParameter("t"), Long.parseLong(u.getQueryParameter("n")), "large".equals(u.getQueryParameter("s")))));
+            if (p.equals("/phone")) return res("image/jpeg", new ByteArrayInputStream(Pics.phone(getApplicationContext(), Long.parseLong(u.getQueryParameter("id")), "1".equals(u.getQueryParameter("v")), "xl".equals(u.getQueryParameter("s")) ? 1920 : 384)));
+            if (p.equals("/note")) { // a picture inside a note
+                File f = new File(new File(getCacheDir(), "thumbs"), "note" + Integer.toHexString((store.currentId() + u.getQuery()).hashCode()) + "_" + u.getQueryParameter("file").replaceAll("[^A-Za-z0-9]", ""));
+                if (!f.exists()) { f.getParentFile().mkdirs(); File t = File.createTempFile("note", null, getCacheDir()); boolean ok = false; try { OutputStream o = new FileOutputStream(t); try { need().noteFile(u.getQueryParameter("id"), u.getQueryParameter("file"), o, new Syno.Progress() { public void at(long d) throws IOException { if (d > 40000000L) throw new IOException("BIG"); } }); } finally { o.close(); } ok = t.renameTo(f); } finally { if (!ok) t.delete(); } }
+                return res("image/jpeg", new FileInputStream(f));
+            }
+            if (p.equals("/cover")) { byte[] b = MusicService.cover(); return b == null ? none : res("image/jpeg", new ByteArrayInputStream(b)); }
+            if (p.equals("/tile")) return res("image/png", new FileInputStream(Tiles.get(new File(getCacheDir(), "tiles"), Integer.parseInt(u.getQueryParameter("z")), Integer.parseInt(u.getQueryParameter("x")), Integer.parseInt(u.getQueryParameter("y")))));
+            if (p.equals("/scan")) return res("image/jpeg", new FileInputStream(new File(OpenProvider.scans(this), new File(u.getQueryParameter("id")).getName())));
+            if (p.equals("/flat")) { Bitmap b = flat(u.getQueryParameter("id"), new JSONArray(u.getQueryParameter("c")), u.getQueryParameter("m"), 1100); return res("image/jpeg", new ByteArrayInputStream(jpeg(b, 80))); }
+            if (p.equals("/local")) return res("image/jpeg", local(Integer.parseInt(u.getQueryParameter("id"))));
+            String mime = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".css") ? "text/css" : "font/woff2";
+            return res(mime, getAssets().open(p.substring(1)));
+        } catch (Exception e) { return none; }
+    }
+    private InputStream thumb(Uri u, boolean photo) throws Exception {
+        String size = u.getQueryParameter("s"), id = u.getQueryParameter("p"), key = u.getQueryParameter("t"); // for photos: id is the unit, key the cache key
+        String space = !photo ? null : "team".equals(u.getQueryParameter("x")) ? "SYNO.FotoTeam" : "SYNO.Foto";
+        Syno nas = need(); File dir = new File(getCacheDir(), "thumbs");
+        try { return new FileInputStream(Thumbs.get(nas, dir, space, size, key, id)); }
+        catch (IOException e) {
+            if ((!size.equals("large") && !size.equals("xl")) || u.getQueryParameter("v") != null) throw e; // never pull a whole video for its preview
+            return new FileInputStream(original(nas, dir, space, size, key, id)); // full-screen view: make the picture on the phone
+        }
+    }
+    private File original(Syno nas, File dir, String space, String size, String key, String id) throws IOException {
+        File f = Thumbs.file(nas, dir, space, size, key, id), t = File.createTempFile("orig", null, getCacheDir());
+        try {
+            OutputStream o = new FileOutputStream(t);
+            Syno.Progress max = new Syno.Progress() { public void at(long d) throws IOException { if (d > 80000000L) throw new IOException("BIG"); } };
+            try { if (space == null) nas.download(id, o, max); else nas.downloadPhoto(space, Long.parseLong(id), key, o, max); } finally { o.close(); }
+            BitmapFactory.Options b = new BitmapFactory.Options(); b.inJustDecodeBounds = true; BitmapFactory.decodeFile(t.getPath(), b);
+            b.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.max(b.outWidth, b.outHeight) / 2048))); b.inJustDecodeBounds = false;
+            Bitmap m = BitmapFactory.decodeFile(t.getPath(), b); if (m == null) throw new IOException("NOT_IMAGE");
+            int r = 0;
+            try { int x = new android.media.ExifInterface(t.getPath()).getAttributeInt("Orientation", 1); r = x == 6 ? 90 : x == 3 ? 180 : x == 8 ? 270 : 0; } catch (IOException e) { }
+            // HEIF pictures come out of the decoder already turned
+            if (r != 0 && "image/jpeg".equals(b.outMimeType)) { Matrix x = new Matrix(); x.postRotate(r); m = Bitmap.createBitmap(m, 0, 0, m.getWidth(), m.getHeight(), x, true); }
+            ByteArrayOutputStream j = new ByteArrayOutputStream(); m.compress(Bitmap.CompressFormat.JPEG, 88, j);
+            dir.mkdirs(); Thumbs.write(f, new ByteArrayInputStream(j.toByteArray())); return f;
+        } finally { t.delete(); }
+    }
+    private InputStream local(int id) throws Exception {
+        JSONObject s = picked.get(id); if (s == null) throw new FileNotFoundException();
+        Uri u = Uri.parse(s.getString("uri")); Bitmap b = null;
+        try {
+            Class<?> sz = Class.forName("android.util.Size");
+            b = (Bitmap) ContentResolver.class.getMethod("loadThumbnail", Uri.class, sz, CancellationSignal.class)
+                .invoke(getContentResolver(), u, sz.getConstructor(int.class, int.class).newInstance(256, 256), null);
+        } catch (Exception e) { /* provider has no thumbnails */ }
+        if (b == null) {
+            BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true;
+            InputStream i = getContentResolver().openInputStream(u); try { BitmapFactory.decodeStream(i, null, o); } finally { i.close(); }
+            o.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.min(o.outWidth, o.outHeight) / 256))); o.inJustDecodeBounds = false;
+            i = getContentResolver().openInputStream(u); try { b = BitmapFactory.decodeStream(i, null, o); } finally { i.close(); }
+        }
+        if (b == null) throw new FileNotFoundException();
+        ByteArrayOutputStream o = new ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, 82, o);
+        return new ByteArrayInputStream(o.toByteArray());
+    }
+}

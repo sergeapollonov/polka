@@ -1,0 +1,4 @@
+package ru.polka.nas; import java.util.*; import android.content.Context;
+/** Stands in for the queue in EditsTest: keeps what is put there and sends it when told to. */
+final class Transfers { static class T { int id; String kind,name,path,edit,nas,state="wait"; Syno api; long size,ended; boolean clash; } static final List<T> list=new ArrayList<>(); static void add(Context c,T t){t.id=list.size();list.add(t);} static List<T> copy(){return new ArrayList<>(list);} static boolean busy(T t){return t.state.equals("wait")||t.state.equals("run");} static void retry(Context c,int id){list.get(id).state="wait";} static String clean(String n){return n;}
+  static int go(Context c) throws Exception { int n=0; for(T t:copy()) if(t.state.equals("wait")){Edits.send(c,t,d->{});t.state="ok";t.ended=System.currentTimeMillis();n++;} return n; } }

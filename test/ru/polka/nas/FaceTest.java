@@ -1,0 +1,17 @@
+package ru.polka.nas;
+import org.json.*;
+public class FaceTest {
+  static void ok(boolean c, String n) { System.out.println((c ? "PASS " : "FAIL ") + n); }
+  static JSONObject task(String n, String last, String r) throws JSONException { return new JSONObject().put("task_id", 1).put("name", n).put("last_bkp_time", last).put("last_bkp_result", r).put("status", "none"); }
+  static JSONObject list(JSONObject... t) throws JSONException { JSONArray a = new JSONArray(); for (JSONObject x : t) a.put(x); return new JSONObject().put("task_list", a); }
+  static JSONObject disk(String id, String n, int t, String q) throws JSONException { return new JSONObject().put("id", id).put("name", n).put("temp", t).put("status", "normal").put("smart_status", q); }
+  public static void main(String[] a) throws Exception {
+    ok(Face.kind(80, 95) == Face.MINI && Face.kind(170, 95) == Face.STRIP && Face.kind(350, 95) == Face.STRIP && Face.kind(170, 200) == Face.BIG && Face.kind(80, 200) == Face.MINI, "which picture for which size");
+    boolean fits = true; for (int w = 100; w < 700; w += 10) for (int h = 140; h < 700; h += 5) for (int v = 1; v < 6; v++) for (int d = 0; d < 26; d += 5) { Face.Fit f = Face.fit(w, h, 24, v, d, true, true); int s = 28 + 20 + 32 + 8 + 16 * f.lines + (f.vols ? v * 22 : 16) + (f.buttons ? 50 : 0) + (f.rows > 0 ? f.rows * 44 + 8 : 0) + (f.shots ? 21 : 0) + (f.copy ? 21 : 0); if (s > h || f.rows > 0 && f.rows * f.cols < d) { if (fits) System.out.println(w + "x" + h + " needs " + s); fits = false; } } ok(fits, "whatever the size, nothing is cut off");
+    ok(Face.number("Drive 10", "sata10").equals("10") && Face.number("M.2 Drive 1", "nvme0n1").equals("M1") && Face.number("Drive 3 (DX517-1)", "x").equals("3"), "numbers of disks");
+    JSONObject st = new JSONObject().put("volumes", new JSONArray().put(new JSONObject().put("vol_path", "/volume2").put("status", "normal").put("size", new JSONObject().put("total", "100").put("used", "93")))).put("disks", new JSONArray().put(disk("sata1", "Drive 1", 40, "normal")).put(disk("sata10", "Drive 10", 38, "warning")).put(disk("sata2", "Drive 2", 57, "normal")));
+    JSONObject b = Face.brief(st); JSONArray d = b.getJSONArray("disks"); ok(b.getJSONArray("vols").getJSONObject(0).getString("n").equals("Том 2") && Face.used(100, 7) == 93 && b.getInt("hot") == 57 && b.getInt("bad") == 2, "report"); ok(d.getJSONObject(0).getInt("s") == 0 && d.getJSONObject(1).getInt("s") == 2 && d.getJSONObject(2).getInt("s") == 1, "a bad disk 10 does not colour disk 1");
+    ok(Face.brief("Загрузка на NAS: 3 из 10").equals("Загрузка 3 из 10") && Face.brief("Скачивание: 1 из 2").equals("Скачивание 1 из 2") && Face.brief("Ищем новые фото").equals("Ищем новые фото"), "short titles");
+    long now = Copies.time("2026/12/26 16:30"); ok(Copies.line(list(task("А", "2026/12/26 03:05", "done"), task("Б", "2026/12/20 01:00", "done")), now).equals(" Копия: сегодня в 3:05"), "copy today"); ok(Copies.line(list(task("А", "2026/12/25 23:59", "done")), now).equals(" Копия: вчера в 23:59") && Copies.line(list(task("А", "2026/12/03 03:00", "done")), now).equals(" Копия: 03.12 в 3:00"), "earlier ones"); ok(Copies.line(list(task("А", "2026/12/26 03:05", "done"), task("Б", "2026/12/20 01:00", "failed_checking")), now).equals("!Копия «Б» ждёт связи с хранилищем копий") && Copies.line(list(), now).equals(""), "trouble first, nothing without tasks");
+  }
+}

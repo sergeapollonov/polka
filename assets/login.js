@@ -1,0 +1,61 @@
+'use strict';
+/* The way in: first which NAS, then who. The picture of the NAS is ours, its lamps tell whether the address answers. */
+const NASPIC = n => '<svg viewBox="0 0 230 176" aria-hidden="true"><rect class="nb" x="8" y="12" width="214" height="150" rx="' + (n > 2 ? 20 : 26) + '"/>' + Array.from({ length: n }, (_, i) => { const w = n > 2 ? 38 : 76, x = 26 + i * (w + (n > 2 ? 8 : 22)); return '<rect class="nd" x="' + x + '" y="34" width="' + w + '" height="96" rx="' + (n > 2 ? 7 : 12) + '"/><circle class="nl" cx="' + (x + w / 2) + '" cy="' + (n > 2 ? 47 : 54) + '" r="' + (n > 2 ? 3 : 8) + '"/>' + (n > 2 ? '<rect class="ng" x="' + (x + w / 2 - 9) + '" y="110" width="18" height="4" rx="2"/>' : ''); }).join('') + '<rect class="nl" x="26" y="142" width="' + (n > 2 ? 178 : 174) + '" height="' + (n > 2 ? 5 : 9) + '" rx="3"/></svg>';
+const nasPic = (n, st) => { const e = h('span', { className: 'npic' + (n > 2 ? ' big' : ''), 'data-st': st || '' }); e.innerHTML = NASPIC(n); return e; };
+const bareUrl = u => String(u || '').replace(/^https?:\/\//, ''), hostOf = u => bareUrl(u).replace(/:\d+$/, '').toLowerCase();
+/* An address as people type it becomes { u, o, qc, bare }, or null. */
+function readUrl(t) {
+  let u = String(t || '').trim().replace(/\/+$/, ''); const qc = quickId(u); if (!u) return null; if (qc) u = 'https://' + qc + '.quickconnect.' + (/\.cn/i.test(u) ? 'cn' : 'to');
+  if (!/^https?:\/\//i.test(u)) u = (/:5000$/.test(u) ? 'http://' : 'https://') + u; let o; try { o = new URL(u); } catch (e) { return null; }
+  const bare = !o.port && !/:\d+$/.test(u) && o.protocol === 'https:' && /[a-z]/i.test(o.hostname);
+  if (qc) u = o.protocol + '//' + o.hostname; else if (!o.port && !/:\d+$/.test(u)) u = o.protocol + '//' + o.hostname + (o.protocol === 'https:' ? ':5001' : ':5000'); else u = o.protocol + '//' + o.hostname + ':' + (o.port || (o.protocol === 'https:' ? 443 : 80));
+  return { u, o, qc, bare };
+}
+/* true, false, or null when there is nothing to ask: QuickConnect finds the NAS itself */
+async function alive(url) { const r = readUrl(url); if (!r || r.qc) return null; const t = u => native('alive', { url: u }).catch(() => false); return await t(r.u) || (r.bare ? t('https://' + r.o.hostname + ':443') : false); }
+const LG = { found: null, busy: false, seq: 0 };
+const upNote = () => S.up && h('div', { className: 'warn' }, 'Войдите, и мы продолжим загрузку: ' + files(S.up.items.length) + '.');
+
+function drawPick(add) {
+  S.signed = false; miniDraw(); shown = ''; const p0 = S.list.find(p => p.id === S.cur), inside = add && p0 && p0.signed, mine = add ? [] : S.list, host = h('div'), my = ++LG.seq, here = () => my === LG.seq && host.isConnected;
+  loginBack = inside ? () => { LG.seq++; setState(); draw(); } : null;
+  const form = st => drawLogin('', { user: '', pass: '', otp: null, keep: true, add, ...st });
+  const row = (name, sub, pic, fn) => h('button', { type: 'button', className: 'lrow', on: { click: fn } }, pic, h('span', { className: 'txt' }, h('span', { className: 'nm' }, name), h('span', { className: 'mt' }, sub)), ic('next'));
+  const own = mine.map(p => { const pic = nasPic(2, 'wait'); alive(p.url).then(async v => v === false && p.home ? alive(p.home) : v).then(v => { pic.dataset.st = v == null ? '' : v ? 'ok' : 'off'; });
+    return row(p.name || p.model || hostOf(p.url), (p.user ? p.user + ', ' : '') + bareUrl(p.url), pic, async () => { if (p.signed) { setState(await native('switch', { id: p.id })); return enter(); } if (p.id !== S.cur) setState(await native('switch', { id: p.id })); form({ url: p.url, user: p.user, name: p.name || p.model, add: false }); }); });
+  const known = new Set(S.list.flatMap(p => [hostOf(p.url), p.home && hostOf(p.home)]).filter(Boolean));
+  const show = () => { const l = (LG.found || []).filter(u => !known.has(hostOf(u)));
+    host.replaceChildren(...[own.length && h('div', { className: 'lcard' }, own), l.length && [own.length ? h('h2', null, 'Ещё в этой сети') : null, h('div', { className: 'lcard' }, l.map(u => row(hostOf(u), u.startsWith('https') ? 'Соединение зашифровано' : 'Без шифрования', nasPic(2, 'ok'), () => form({ url: u }))))],
+      LG.busy ? h('p', { className: 'lsay', role: 'status' }, h('i', { className: 'spin' }), 'Ищем NAS в этой сети') : LG.found && !l.length && h('p', { className: 'lsay' }, own.length || add ? 'Других NAS в этой сети не видно.' : 'В этой сети NAS не нашёлся. Проверьте Wi-Fi или впишите адрес.'),
+      !LG.busy && h('button', { type: 'button', className: 'btn lfind', on: { click: look } }, LG.found ? 'Искать ещё раз' : 'Найти NAS в этой сети')].flat().filter(Boolean)); };
+  const look = async () => { if (LG.busy) return; LG.busy = true; if (here()) show(); let l = []; try { l = await native('scan'); } catch (e) {} LG.busy = false; LG.found = l; if (LG.show) LG.show(); };
+  LG.show = () => { if (here()) show(); };
+  $('#app').replaceChildren(h('div', { className: 'login pick' }, h('div', { className: 'lhead' }, inside && ib('back', 'Назад', loginBack), !own.length && !add && nasPic(4, ''), h('h1', null, add ? 'Добавить NAS' : own.length ? 'Выберите NAS' : 'Полка'), !own.length && !add && h('p', null, 'Файлы, фото и сам NAS в одном приложении')),
+    h('div', { className: 'lbody' }, upNote(), host), h('div', { className: 'lfoot' }, h('button', { type: 'button', className: 'btn wide', on: { click: () => form({ url: '' }) } }, 'Ввести адрес или QuickConnect'))));
+  show(); if (!own.length) look();
+}
+
+function drawLogin(msg, st) {
+  if (!st && !msg && (!S.url || S.list.length > 1)) return drawPick(); LG.seq++; S.signed = false; miniDraw(); const p = !st && S.list.find(x => x.id === S.cur) || {}; st = st || { url: S.url, user: S.user, pass: '', otp: null, keep: true, name: p.name || p.model };
+  const f = (k, label, a, more) => { const i = h('input', { value: st[k] || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, ...a, on: { input: e => { st[k] = e.target.value; }, change: () => { if (k === 'url') probe(); } } }); return h('div', { className: 'lf' }, h('label', null, h('small', null, label), i), more && more(i)); };
+  const btn = h('button', { type: 'submit', className: 'btn gold wide' }, 'Войти'), out = h('div', { className: 'warn bad', role: 'alert', hidden: !msg }, msg || ''), pic = nasPic(4, ''), cap = h('p', { role: 'status' }), title = h('h1', null, st.name || 'Вход в NAS'), at0 = st.url;
+  const say = t => { out.textContent = t; out.hidden = false; out.scrollIntoView({ block: 'nearest' }); };
+  let pn = 0; const probe = async () => { const my = ++pn, u = st.url, r = readUrl(u), set = (a, t) => { pic.dataset.st = a; cap.textContent = t; }; if (st.name) title.textContent = u === at0 ? st.name : 'Вход в NAS'; if (!r) return set('', u.trim() ? 'Адрес записан с ошибкой' : 'Впишите адрес NAS'); if (r.qc) return set('ok', 'Связь через QuickConnect'); set('wait', 'Проверяем адрес'); const v = await alive(u); if (my === pn && pic.isConnected) set(v ? 'ok' : 'off', v ? r.u.startsWith('http:') ? 'NAS отвечает, без шифрования' : 'NAS отвечает' : 'По этому адресу никто не отвечает'); };
+  const run = async pin => { if (!st.url.trim() || !st.user || !st.pass) return say('Заполните адрес, логин и пароль.'); const r0 = readUrl(st.url); if (!r0) return say('Адрес записан с ошибкой. Пример: https://192.168.1.10:5001'); let u = r0.u; const { o, qc, bare } = r0;
+    if (/^http:/i.test(u) && st.plain !== u && !await ask('Войти без шифрования?', 'По http пароль и файлы идут открытым текстом. Годится только для домашней сети или VPN.', 'Войти', 'del')) return; if (/^http:/i.test(u)) st.plain = u;
+    btn.disabled = true; btn.textContent = qc ? 'Ищем NAS через QuickConnect' : 'Подключаемся'; out.hidden = true;
+    const enterAt = x => native('login', { url: x, user: st.user, pass: st.pass, otp: (st.otp || '').replace(/\s/g, ''), remember: st.keep, pin: pin || null });
+    try { let r; try { r = await enterAt(u); } catch (e) { if (qc || !bare || !['timeout', 'refused', 'net'].includes(e)) throw e; u = 'https://' + o.hostname + ':443'; r = await enterAt(u); } setState(r); // a name without a port may sit behind a proxy on 443
+      await enter(); if (S.up && !S.up.dest && !S.up.space) setDest(); return; }
+    catch (e) { const s = String(e); btn.disabled = false; btn.textContent = 'Войти';
+      if (s.startsWith('cert:')) return sheet(x => x.set(h('h2', null, 'Это точно ваш NAS?'), h('p', null, 'Android не знает этот сертификат. Для домашнего NAS это обычно, но сверьте отпечаток SHA-256 с сертификатом в DSM: «Безопасность», «Сертификат». Если адрес чужой или сеть общественная, не продолжайте.'), h('div', { className: 'fp' }, s.slice(5)), h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => x.close() } }, 'Отмена'), h('button', { className: 'btn go', on: { click: () => { x.close(); run(s.slice(5)); } } }, 'Доверять'))));
+      if (s === 'auth:403' && st.otp == null) { st.otp = ''; st.pin = pin; drawLogin('', st); const i = $('.otp input'); if (i) i.focus(); return; }
+      say(err(e)); if (['timeout', 'refused', 'net'].includes(s)) { pic.dataset.st = 'off'; cap.textContent = 'NAS не отвечает'; } } };
+  loginBack = () => drawPick(st.add); shown = '';
+  const see = i => h('button', { type: 'button', className: 'ib', 'aria-label': 'Показать введённое', 'aria-pressed': 'false', on: { click: e => { const on = i.type === 'password'; i.type = on ? 'text' : 'password'; e.currentTarget.setAttribute('aria-pressed', String(on)); } } }, ic('eye'));
+  $('#app').replaceChildren(h('div', { className: 'login' }, h('div', { className: 'lhead' }, ib('back', 'Назад', () => loginBack()), pic, cap),
+    h('form', { className: 'form', on: { submit: e => { e.preventDefault(); run(st.pin); } } }, title, upNote(), f('url', 'Адрес NAS или QuickConnect ID', { placeholder: '192.168.1.10:5001', inputMode: 'url' }), f('user', 'Логин DSM'), f('pass', 'Пароль', { type: 'password' }, see),
+      st.otp != null && (() => { const l = f('otp', 'Код двухфакторной проверки', { inputMode: 'numeric', maxLength: 8 }); l.classList.add('otp'); return l; })(),
+      h('label', { className: 'sw' }, h('span', null, 'Запомнить на этом телефоне'), h('input', { type: 'checkbox', className: 'tg', role: 'switch', checked: st.keep, on: { change: e => st.keep = e.target.checked } })), out, btn)));
+  probe();
+}
