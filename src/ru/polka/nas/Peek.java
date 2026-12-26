@@ -43,10 +43,13 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
                 @Override public long getSize() throws IOException { return f.size(); }
                 @Override public void close() { f.close(); }
             }); mp.prepareAsync(); } catch (Exception e) { fail(-1, 0); return; }
+        watch(me);
+    }
+    private void watch(final int me) {
         clock.postDelayed(new Runnable() { public void run() { if (me != id || mp == null) return; if (ready && mp.isPlaying()) { tell("time", 0, 0); if (video && since == 0) since = SystemClock.elapsedRealtime(); if (video && !told && SystemClock.elapsedRealtime() - since > 2000) { told = true; look(); } } clock.postDelayed(this, 250); } }, 250);
     }
     private static Feed.Door door(final Stream.Entry e) { return new Feed.Door() { public Feed.Piece open(long from) throws IOException {
-        final HttpURLConnection c = e.api.open(e.name, e.ver, "download", e.params, "bytes=" + from + "-"); boolean ok = false;
+        final HttpURLConnection c = e.api.open(e.name, e.ver, e.method, e.params, "bytes=" + from + "-"); boolean ok = false;
         try { String r = c.getHeaderField("Content-Range"), l = c.getHeaderField("Content-Length"); boolean part = c.getResponseCode() == 206; long all = part && r != null && r.matches(".*/\\d+") ? Long.parseLong(r.substring(r.lastIndexOf('/') + 1)) : !part && l != null ? Long.parseLong(l.trim()) : -1;
             if (all < 0 || !part && from > 0) throw new FileNotFoundException("no ranges"); Feed.Piece p = new Feed.Piece(c.getInputStream(), all, new Closeable() { public void close() { c.disconnect(); } }); ok = true; return p;
         } finally { if (!ok) c.disconnect(); } } }; }

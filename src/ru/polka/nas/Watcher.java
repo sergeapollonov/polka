@@ -6,21 +6,25 @@ import android.database.ContentObserver;
 import android.net.*;
 import android.os.*;
 
-/** "Always in the background": stays alive with a quiet notification and sends pictures as soon as the camera has finished them. */
+/** "Always in the background": stays alive with a quiet notification, sends pictures as soon as the camera has finished them and, if asked to, looks every minute whether the cameras of the NAS have noticed something. */
 public class Watcher extends Service {
     private final Handler h = new Handler(Looper.getMainLooper()); private ContentObserver eye; private ConnectivityManager.NetworkCallback net; private static volatile boolean up;
     private final Runnable go = new Runnable() { public void run() { h.removeCallbacks(this); Backup.auto(Watcher.this); h.postDelayed(this, 15 * 60000L); } };
     private void soon(long ms) { h.removeCallbacks(go); h.postDelayed(go, ms); }
 
+    private final Runnable cams = new Runnable() { public void run() { h.removeCallbacks(this); if (!Motion.often(Watcher.this)) return; new Thread() { public void run() { Motion.sweep(Watcher.this); } }.start(); h.postDelayed(this, 60000L); } };
+    private static boolean photos(Context c) { SharedPreferences p = Backup.prefs(c); return p.getBoolean("on", false) && p.getBoolean("always", false); }
     static void keep(Context c) {
-        SharedPreferences p = Backup.prefs(c); boolean on = p.getBoolean("on", false) && p.getBoolean("always", false); Intent i = new Intent(c, Watcher.class);
-        if (!on) { c.stopService(i); return; } if (up) return;
+        boolean on = photos(c) || Motion.often(c); Intent i = new Intent(c, Watcher.class);
+        if (!on) { c.stopService(i); return; } if (up) { try { c.startService(i); } catch (RuntimeException e) { /* it goes on as it was */ } return; }
         try { Context.class.getMethod("startForegroundService", Intent.class).invoke(c, i); } catch (Exception e) { /* not from the background; the jobs go on without it */ }
     }
     @Override public int onStartCommand(Intent i, int f, int id) {
-        up = true; PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).putExtra("tab", "photos"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        try { startForeground(9, TransferService.builder(this, "watching", "Автозагрузка фото", 1).setSmallIcon(R.drawable.ic_note).setContentTitle("Автозагрузка фото включена").setShowWhen(false).setOngoing(true).setContentIntent(open).build()); } catch (RuntimeException e) { up = false; stopSelf(); return START_NOT_STICKY; } // Android does not allow it now; the jobs go on without it
-        SharedPreferences p = Backup.prefs(this); if (!p.getBoolean("on", false) || !p.getBoolean("always", false)) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
+        up = true; PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).putExtra("tab", photos(this) ? "photos" : "nas"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        try { startForeground(9, TransferService.builder(this, "watching", "Автозагрузка фото", 1).setSmallIcon(R.drawable.ic_note).setContentTitle(!photos(this) ? "Следим за камерами NAS" : Motion.often(this) ? "Автозагрузка фото и камеры" : "Автозагрузка фото включена").setShowWhen(false).setOngoing(true).setContentIntent(open).build()); } catch (RuntimeException e) { up = false; stopSelf(); return START_NOT_STICKY; } // Android does not allow it now; the jobs go on without it
+        if (!photos(this) && !Motion.often(this)) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
+        h.removeCallbacks(cams); if (Motion.often(this)) h.postDelayed(cams, 2000);
+        if (!photos(this)) { quiet(); return START_STICKY; }
         if (eye == null) {
             eye = new ContentObserver(h) { @Override public void onChange(boolean self) { soon((Marks.REST + 1) * 1000L); } };
             for (Uri u : Backup.MEDIA) getContentResolver().registerContentObserver(u, true, eye);
@@ -32,7 +36,8 @@ public class Watcher extends Service {
     }
     /** The time limit of Android 15 does not concern this app now; if it ever does, the jobs take over. */
     public void onTimeout(int id, int type) { stopForeground(true); stopSelf(); }
-    @Override public void onDestroy() { up = false; h.removeCallbacks(go); if (eye != null) { getContentResolver().unregisterContentObserver(eye); ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); eye = null; } super.onDestroy(); }
+    @Override public void onDestroy() { up = false; h.removeCallbacks(cams); quiet(); super.onDestroy(); }
+    private void quiet() { h.removeCallbacks(go); if (eye != null) { getContentResolver().unregisterContentObserver(eye); ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); eye = null; } }
     @Override public IBinder onBind(Intent i) { return null; }
 
     /** After a restart of the phone or an update of the app. */

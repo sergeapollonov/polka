@@ -202,7 +202,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "remove": case "logout": {
                 String id = a.getString("id");
                 if (id.equals(Backup.prefs(this).getString("nas", "")) && Backup.prefs(this).getBoolean("on", false)) Backup.configure(this, Backup.json(this).put("on", false), id);
-                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Past.file(getFilesDir(), id).delete();
+                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Motion.forget(this, id); Past.file(getFilesDir(), id).delete();
                 Syno s = store.forget(id); final Syno gone = s; runOnUiThread(new Runnable() { public void run() { if (gone != null && !MusicService.list.isEmpty() && MusicService.list.get(0).api == gone) MusicService.command("stop", 0); } }); if (m.equals("remove")) store.remove(id);
                 DocsProvider.changed(this); StatusWidget.draw(this);
                 if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) s.logout();
@@ -220,6 +220,12 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 final boolean on = a.getBoolean("on"); check();
                 app().edit().putBoolean("lock", on).commit(); unlocked = true;
                 runOnUiThread(new Runnable() { public void run() { secure(); } }); return appState();
+            }
+            case "docsTest": { Cursor c = getContentResolver().query(DocumentsContract.buildRootsUri(DocsProvider.AUTH), null, null, null, null); if (c == null) return 0; try { return c.getCount(); } finally { c.close(); } }
+            case "docsOpen": { // the window of Android itself: file managers of the makers of phones do not show folders of other apps
+                final String id = store.currentId(); final Uri at = DocumentsContract.buildDocumentUri(DocsProvider.AUTH, id + "|");
+                final Intent[] ways = { new Intent(Intent.ACTION_VIEW).setDataAndType(DocumentsContract.buildRootUri(DocsProvider.AUTH, id), "vnd.android.document/root").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION), new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra("android.provider.extra.INITIAL_URI", at) };
+                runOnUiThread(new Runnable() { public void run() { for (Intent i : ways) try { startActivity(i); return; } catch (RuntimeException e) { /* this phone has no such window: the next way */ } emit("nodocs", "null"); } }); return null;
             }
             case "docs": app().edit().putBoolean("docs", a.getBoolean("on")).commit(); DocsProvider.changed(this); return appState();
             case "offAdd": Offline.add(this, store.currentId(), a.getString("path")); askNotes(); Offline.inApp(getApplicationContext()); return Offline.json(this);
@@ -318,7 +324,8 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "peekAt": { final int n = a.getInt("id"), no = a.optInt("n"); JSONArray l = a.getJSONArray("r"); final int[] to = new int[8]; for (int i = 0; i < 8; i++) to[i] = l.getInt(i); runOnUiThread(new Runnable() { public void run() { peek.move(n, no, to); } }); return null; }
             case "peek": case "play": {
                 JSONObject o = a.getJSONObject("item"); Stream.Entry e = new Stream.Entry(); e.api = need(); e.mime = OpenProvider.mime(o.getString("name")); e.ver = 2;
-                if (o.has("space")) { e.name = o.getString("space") + ".Download"; e.ver = 1; e.params = Syno.photoParams(o.getLong("unit"), o.optString("key")); }
+                if (o.has("rec")) { e.name = Cams.REC; e.ver = 6; e.method = "Stream"; e.params = Cams.play(o.getJSONObject("rec")); }
+                else if (o.has("space")) { e.name = o.getString("space") + ".Download"; e.ver = 1; e.params = Syno.photoParams(o.getLong("unit"), o.optString("key")); }
                 else { e.name = "SYNO.FileStation.Download"; e.params = Syno.fileParams(o.getString("path")); }
                 if (m.equals("peek")) { final String u; final Stream.Entry it = e; synchronized (this) { int no = a.getInt("id"); if (no < peekNo) throw new IOException("OLD"); peekNo = no; u = Stream.peek(e, Transfers.clean(o.getString("name"))); } final int n = a.getInt("id"), from = a.optInt("at"); final boolean film = a.optBoolean("film"), phone = a.optBoolean("phone"), soft = a.optBoolean("soft");
                     runOnUiThread(new Runnable() { public void run() { if (isDestroyed() || n != peekNo) return; if (phone) peek.open(n, it, film, from, soft); else peek.close(); } }); return u; }
@@ -683,6 +690,8 @@ public class MainActivity extends Activity implements Transfers.Listener {
     // ---- pages and pictures for the WebView; nothing here reaches the network except thumbnails from the NAS
 
     private static WebResourceResponse res(String mime, InputStream in) { return new WebResourceResponse(mime, mime.startsWith("text") ? "utf-8" : null, in); }
+    /** What a camera sees is kept nowhere, not even in the memory of the page. */
+    private static WebResourceResponse fresh(byte[] b) { Map<String, String> h = new HashMap<String, String>(); h.put("Cache-Control", "no-store"); return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(b)); }
     private WebResourceResponse serve(Uri u) {
         WebResourceResponse none = new WebResourceResponse("text/plain", "utf-8", 404, "Not found", new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
         if (Stream.ours(u.toString())) return null; // the preview reads from the relay of this very app
@@ -690,6 +699,8 @@ public class MainActivity extends Activity implements Transfers.Listener {
         try {
             String p = u.getPath();
             if (p.equals("/thumb") || p.equals("/photo")) return res("image/jpeg", thumb(u, p.equals("/photo")));
+            if (p.equals("/cam")) return fresh(Cams.shot(need(), Integer.parseInt(u.getQueryParameter("id")), "small".equals(u.getQueryParameter("s")) ? 2 : 1));
+            if (p.equals("/live")) return fresh(Cams.Live.next(need(), Integer.parseInt(u.getQueryParameter("id"))));
             if (p.equals("/pdf")) return res("image/jpeg", new FileInputStream(Pics.pdf(getApplicationContext(), need(), new File(getCacheDir(), "thumbs"), u.getQueryParameter("p"), u.getQueryParameter("t"), Long.parseLong(u.getQueryParameter("n")), "large".equals(u.getQueryParameter("s")))));
             if (p.equals("/phone")) return res("image/jpeg", new ByteArrayInputStream(Pics.phone(getApplicationContext(), Long.parseLong(u.getQueryParameter("id")), "1".equals(u.getQueryParameter("v")), "xl".equals(u.getQueryParameter("s")) ? 1920 : 384)));
             if (p.equals("/note")) { // a picture inside a note

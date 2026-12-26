@@ -8,7 +8,7 @@ import java.util.concurrent.*;
 
 /** Lets a video player read a NAS file piece by piece: a loopback-only HTTP relay with unguessable addresses. */
 final class Stream {
-    static final class Entry { Syno api; String name; int ver; Map<String, String> params; String mime; File file; }
+    static final class Entry { Syno api; String name, method = "download"; int ver; Map<String, String> params; String mime; File file; }
     private static final Map<String, Entry> entries = new ConcurrentHashMap<String, Entry>();
     private static ServerSocket server;
 
@@ -63,7 +63,7 @@ final class Stream {
             if (e.file != null) { long z = e.file.length(), from = 0, to = z - 1; boolean cut = false; java.util.regex.Matcher m = java.util.regex.Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(range == null ? "" : range); if (m.matches() && Long.parseLong(m.group(1)) < z) { from = Long.parseLong(m.group(1)); if (m.group(2).length() > 0) to = Math.min(to, Long.parseLong(m.group(2))); cut = true; }
                 out.write(((cut ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + from + "-" + to + "/" + z : "HTTP/1.1 200 OK") + "\r\nContent-Type: " + e.mime + "\r\nContent-Length: " + (to - from + 1) + "\r\nAccept-Ranges: bytes\r\ntransferMode.dlna.org: Interactive\r\nConnection: close\r\n\r\n").getBytes("ISO-8859-1")); if (q[0].equals("HEAD")) return;
                 RandomAccessFile f = new RandomAccessFile(e.file, "r"); try { f.seek(from); byte[] b = new byte[65536]; long left = to - from + 1; int n; while (left > 0 && (n = f.read(b, 0, (int) Math.min(b.length, left))) > 0) { out.write(b, 0, n); left -= n; } } finally { f.close(); } out.flush(); return; }
-            c = e.api.open(e.name, e.ver, "download", e.params, range == null ? "bytes=0-" : range);
+            c = e.api.open(e.name, e.ver, e.method, e.params, range == null ? "bytes=0-" : range);
             boolean part = c.getResponseCode() == 206;
             StringBuilder h = new StringBuilder(part && range != null ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
             h.append("Content-Type: ").append(e.mime).append("\r\nConnection: close\r\n"); if (entries == open) h.append("transferMode.dlna.org: Streaming\r\n");
@@ -80,7 +80,7 @@ final class Stream {
                 if (n > 0) { out.write(b, 0, n); if (entries == open) used = System.currentTimeMillis(); else if (seen > 0) seen = System.currentTimeMillis(); at += n; left -= n; tries = 0; continue; }
                 if (len == null || left <= 0) break;
                 for (;;) { c.disconnect(); if (++tries > 6) return; try { Thread.sleep(tries * 700L); } catch (InterruptedException x) { return; }
-                    try { c = e.api.open(e.name, e.ver, "download", e.params, "bytes=" + at + "-" + (at + left - 1)); if (c.getResponseCode() != 206) return; src = c.getInputStream(); break; } catch (Syno.ApiError x) { return; } catch (IOException x) { } }
+                    try { c = e.api.open(e.name, e.ver, e.method, e.params, "bytes=" + at + "-" + (at + left - 1)); if (c.getResponseCode() != 206) return; src = c.getInputStream(); break; } catch (Syno.ApiError x) { return; } catch (IOException x) { } }
             }
             out.flush();
         } catch (IOException e) { /* the player seeks by dropping the connection */ }

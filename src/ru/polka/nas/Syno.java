@@ -265,7 +265,7 @@ public class Syno {
             if (sub != null && sub.length() > 0 && sub.optJSONObject(0) != null) code = sub.optJSONObject(0).optInt("code", code);
             throw new ApiError(code, api);
         }
-        JSONObject d = o.optJSONObject("data");
+        JSONObject d = o.optJSONObject("data"); JSONArray l = o.optJSONArray("data"); if (l != null) try { return new JSONObject().put("list", l); } catch (JSONException e) { }
         return d == null ? new JSONObject() : d;
     }
 
@@ -497,6 +497,11 @@ public class Syno {
         }
     }
 
+    /** A path that the NAS itself has given, opened at the address in use. */
+    HttpURLConnection path(String path) throws IOException { HttpURLConnection c = conn(path); try { okHttp(c); return c; } catch (IOException e) { c.disconnect(); throw map(e); } }
+    /** For answers where data is a list and not an object. */
+    JSONArray list(String api, int ver, String method, Map<String, String> p) throws IOException { JSONArray l = call(api, ver, method, p).optJSONArray("list"); return l == null ? new JSONArray() : l; }
+
     static Map<String, String> fileParams(String path) {
         Map<String, String> p = new LinkedHashMap<String, String>();
         p.put("path", new JSONArray().put(path).toString()); p.put("mode", "download"); return p;
@@ -510,8 +515,9 @@ public class Syno {
     public void downloadPhoto(String space, long unit, String key, OutputStream out, Progress pr) throws IOException {
         save(space + ".Download", 1, photoParams(unit, key), out, pr);
     }
-    private void save(String api, int ver, Map<String, String> p, OutputStream out, Progress pr) throws IOException {
-        HttpURLConnection c = open(api, ver, "download", p);
+    private void save(String api, int ver, Map<String, String> p, OutputStream out, Progress pr) throws IOException { save(api, ver, "download", p, out, pr); }
+    void save(String api, int ver, String method, Map<String, String> p, OutputStream out, Progress pr) throws IOException {
+        HttpURLConnection c = open(api, ver, method, p);
         try {
             InputStream in = c.getInputStream(); byte[] b = new byte[65536]; int n; long d = 0;
             String cl = c.getHeaderField("Content-Length"); long want = cl == null ? -1 : Long.parseLong(cl);

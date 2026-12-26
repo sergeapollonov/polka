@@ -17,6 +17,15 @@ final class Plus {
         if (m.equals("arcLook")) return look(c, a.getString("model"), a.optString("kind"), a.optBoolean("force"));
         if (m.equals("arcMark")) { SharedPreferences p = WatchJob.prefs(c); if (a.isNull("loader") && a.isNull("control")) p.edit().remove("arc:" + nas).apply(); else p.edit().putString("arc:" + nas, a.toString()).apply(); return null; }
         if (m.equals("arcSave")) { Transfers.T t = new Transfers.T(); t.kind = "down"; t.api = s; t.name = a.getString("name"); t.cgi = a.getString("path"); t.path = "ARC Control"; t.size = -1; Transfers.add(c, t); return null; }
+        if (m.equals("cams")) return new JSONObject().put("list", s.has(Cams.CAM) ? Cams.list(s) : new JSONArray()).put("mute", new JSONArray(Motion.mute(c, nas))).put("blind", WatchJob.prefs(c).getBoolean("camno:" + nas, false));
+        if (m.equals("camCan")) return Cams.can(s, a.getInt("id"));
+        if (m.equals("camMove")) { Cams.move(s, a.getInt("id"), a.getString("way"), a.getBoolean("on")); return null; }
+        if (m.equals("camSpot")) { Cams.spot(s, a.getInt("id"), a.getInt("spot")); return null; }
+        if (m.equals("camLive")) return Cams.Live.state(a.getInt("id")).put("sound", Heard.state(a.getInt("id")));
+        if (m.equals("camSound")) { Heard.set(c, s, a.getInt("id"), a.getBoolean("on")); return null; }
+        if (m.equals("camRecs")) return Cams.records(s, a.getInt("id"), a.getLong("from"), a.getLong("to"), TimeZone.getDefault());
+        if (m.equals("camMute")) { Motion.mute(c, nas, a.getInt("id"), a.getBoolean("off")); return null; }
+        if (m.equals("camSave")) { Transfers.T t = new Transfers.T(); t.kind = "down"; t.api = s; t.name = a.getString("name"); t.cam = a.getJSONObject("what"); t.path = "Surveillance Station"; t.size = -1; Transfers.add(c, t); return null; }
         if (m.equals("exec")) return Shade.exec(c, nas, a.getInt("port"), a.getString("cmd"), a.isNull("trust") ? null : a.getString("trust"), 120);
         if (m.equals("shade")) { SharedPreferences p = Shade.prefs(c); if (a.has("k")) { if (a.isNull("v")) p.edit().remove(a.getString("k")).commit(); else p.edit().putString(a.getString("k"), a.getJSONObject("v").put("nas", nas).toString()).commit(); } return new JSONObject().put("copy", new JSONObject(p.getString("copy", "{}"))).put("cmd", new JSONObject(p.getString("cmd", "{}"))); }
         if (m.equals("past")) { JSONArray l = new JSONArray(); for (JSONObject o : Past.read(Past.file(c.getFilesDir(), nas))) l.put(o); return l; }

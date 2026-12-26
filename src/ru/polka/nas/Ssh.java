@@ -65,8 +65,11 @@ final class Ssh {
         return odd(c == null ? e : c, m);
     }
     /** The first of the addresses with an open port: at home that is not always the one the web API uses. */
-    static String reach(List<String> hosts, int port) {
-        for (String h : hosts) { Socket s = new Socket(); try { s.connect(new InetSocketAddress(h, port), 3500); return h; } catch (IOException e) { } finally { try { s.close(); } catch (IOException e) { } } } return hosts.get(0);
+    static String reach(List<String> hosts, final int port) throws IOException {
+        final IOException[] bad = new IOException[hosts.size()]; Thread[] all = new Thread[hosts.size()]; // all are tried at once, the order says only which one is preferred
+        for (int i = 0; i < all.length; i++) { final int n = i; final String h = hosts.get(i); all[i] = new Thread("reach") { public void run() { Socket s = new Socket(); try { s.connect(new InetSocketAddress(h, port), 5000); } catch (IOException e) { bad[n] = e; } catch (RuntimeException e) { bad[n] = new IOException(e); } finally { try { s.close(); } catch (IOException e) { } } } }; all[i].setDaemon(true); all[i].start(); }
+        for (int i = 0; i < all.length; i++) { try { all[i].join(); } catch (InterruptedException e) { throw new InterruptedIOException(); } if (bad[i] == null) return hosts.get(i); }
+        throw bad[0];
     }
     /** Goes as far as the key of the server, without a name or a password: enough to tell whether the terminal can work. */
     static String probe(String host, int port) throws IOException {

@@ -11,7 +11,7 @@ import org.json.*;
 /** Upload and download queue. Lives as long as the process; TransferService keeps the process alive while work remains. */
 final class Transfers {
     static final class T {
-        int id; String kind, name, path, uri, state = "wait", error = ""; long size, done, mtime, unit; String space, key, dup, note, nas, edit, cgi; boolean clash; boolean dir, overwrite; volatile long ended; int batch; volatile boolean pause; String dst, stamp; File work; Slices.At at = new Slices.At();
+        int id; String kind, name, path, uri, state = "wait", error = ""; long size, done, mtime, unit; String space, key, dup, note, nas, edit, cgi; JSONObject cam; boolean clash; boolean dir, overwrite; volatile long ended; int batch; volatile boolean pause; String dst, stamp; File work; Slices.At at = new Slices.At();
         volatile boolean cancel; File result; Syno api;
         JSONObject json() throws JSONException {
             return new JSONObject().put("id", id).put("kind", kind).put("space", space).put("name", name).put("path", path)
@@ -148,7 +148,7 @@ final class Transfers {
         return t.api.upload(t.path, t.name, t.size, t.mtime, t.overwrite, src, progress(t));
     }
     private static void get(final T t, final Syno.Target to) throws IOException {
-        if (t.cgi != null || t.note != null || t.dir) { OutputStream o = to.open(false); try { if (t.cgi != null) t.api.arcFile(t.cgi, o, progress(t)); else if (t.note != null) t.api.noteFile(t.note, t.key, o, progress(t)); else t.api.download(t.path, o, progress(t)); } finally { o.close(); } return; }
+        if (t.cgi != null || t.note != null || t.cam != null || t.dir) { OutputStream o = to.open(false); try { if (t.cam != null) Cams.save(t.api, t.cam, o, progress(t)); else if (t.cgi != null) t.api.arcFile(t.cgi, o, progress(t)); else if (t.note != null) t.api.noteFile(t.note, t.key, o, progress(t)); else t.api.download(t.path, o, progress(t)); } finally { o.close(); } return; }
         if (t.space != null) t.api.resume(t.space + ".Download", 1, Syno.photoParams(t.unit, t.key), to, t.size, progress(t)); else t.api.resume("SYNO.FileStation.Download", 2, Syno.fileParams(t.path), to, t.size, progress(t));
     }
     /** Copies the source to a temporary file to learn its real length. */
@@ -213,7 +213,7 @@ final class Transfers {
             try { FileOutputStream o = new FileOutputStream(n); try { o.write(s.getBytes("UTF-8")); o.getFD().sync(); } finally { o.close(); } n.renameTo(f); } catch (IOException e) { n.delete(); } Later.plan(app, left > 0);
         } }, 1000);
     }
-    private static boolean keeps(T t) { return (t.kind.equals("up") || t.kind.equals("down")) && t.edit == null && t.note == null && t.cgi == null && t.nas != null && (!over(t) || t.state.equals("err")); }
+    private static boolean keeps(T t) { return (t.kind.equals("up") || t.kind.equals("down")) && t.edit == null && t.note == null && t.cgi == null && t.cam == null && t.nas != null && (!over(t) || t.state.equals("err")); }
     static JSONObject pack(T t) throws JSONException { return new JSONObject().put("kind", t.kind).put("name", t.name).put("path", t.path).put("uri", t.uri).put("size", t.size).put("done", t.done).put("mtime", t.mtime).put("unit", t.unit).put("space", t.space).put("key", t.key).put("dup", t.dup).put("nas", t.nas).put("dir", t.dir).put("over", t.overwrite).put("state", t.state.equals("run") ? "wait" : t.state).put("error", t.error).put("dst", t.dst).put("stamp", t.stamp).put("tmp", t.at.tmp).put("part", t.at.part).put("off", t.at.off); }
     static T unpack(JSONObject o) throws JSONException {
         T t = new T(); t.kind = o.getString("kind"); t.name = o.getString("name"); t.path = o.optString("path"); t.uri = o.optString("uri", null); t.size = o.getLong("size"); t.done = o.optLong("done"); t.mtime = o.optLong("mtime"); t.unit = o.optLong("unit"); t.space = o.optString("space", null); t.key = o.optString("key", null); t.dup = o.optString("dup", null); t.nas = o.getString("nas"); t.dir = o.optBoolean("dir"); t.overwrite = o.optBoolean("over"); t.state = o.getString("state"); t.error = o.optString("error"); t.pause = t.state.equals("hold"); t.dst = o.optString("dst", null); t.stamp = o.optString("stamp", null); t.at.tmp = o.optString("tmp", null); t.at.part = o.optString("part", null); t.at.off = o.optLong("off"); return t;

@@ -457,3 +457,16 @@ def extra(s,q,a,m):
     if n.endswith("Browse.Folder"): assert json.loads(q["id"])==1; return s.ok({"folder":{"id":1,"name":"/Camera","parent":0}})
     return old6(s,q,a,m)
 PROJ=[""]
+
+# ---- 8.9: Surveillance Station, only where a test asks for it
+import mock_cam
+class CamS:
+    def __init__(s,h): s.h=h
+    def ok(s,d=None): s.h.out(json.dumps({"success":True,"data":{} if d is None else d}).encode())
+    def er(s,c): s.h.er(c)
+    def out(s,b,t,h={}): s.h.out(b,t,h)
+oldc=extra
+def cams_on(): EXTRA.extend(mock_cam.APIS)
+def extra(s,q,a,m):
+    if not a.startswith(mock_cam.A): return oldc(s,q,a,m)
+    return mock_cam.handle(CamS(s),q,a[len(mock_cam.A):],m)
