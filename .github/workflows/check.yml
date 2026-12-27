@@ -8,7 +8,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Get the sources
-        run: git init -q . && git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA" && git checkout -q FETCH_HEAD
+        run: git init -q . && U="https://github.com/$GITHUB_REPOSITORY"; { git fetch -q --depth 1 "$U" "$GITHUB_SHA" || git fetch -q --depth 1 "$U" "$GITHUB_REF"; } && git checkout -q FETCH_HEAD # a merge made for a pull request may be known only by its name
       - name: Tools
         run: |
           sudo apt-get update -q

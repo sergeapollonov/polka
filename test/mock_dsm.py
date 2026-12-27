@@ -9,6 +9,7 @@ FS={}; DATA={}; SID={"n":0,"ok":None,"moved":None}; LOG=[]; PING=["0123"]; CUT=[
 def add(p,d=False,size=0,age=0): FS[p]=dict(isdir=d,size=size,mtime=int(now-age*D))
 def seed():
     FS.clear()
+    [add(p,True) for p in ("/home/Photos","/home/Photos/PhotoLibrary","/home/Photos/Поездки")]
     for s,a in [("/homes",30),("/Документы",0.1),("/Фото",2),("/Видео",12),("/backup",1)]: add(s,True,0,a)
     b="/Документы"
     for n,a in [("Квартира",3),("Дача",40),("Договоры",9),("Налоги 2025",200)]: add(f"{b}/{n}",True,0,a)

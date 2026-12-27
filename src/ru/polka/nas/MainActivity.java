@@ -205,10 +205,11 @@ public class MainActivity extends Activity implements Transfers.Listener {
             case "remove": case "logout": {
                 String id = a.getString("id");
                 if (id.equals(Backup.prefs(this).getString("nas", "")) && Backup.prefs(this).getBoolean("on", false)) Backup.configure(this, Backup.json(this).put("on", false), id);
-                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Motion.forget(this, id); Past.file(getFilesDir(), id).delete(); Said.forget(Said.file(getFilesDir(), id));
+                Offline.remove(this, id, null); Contacts.forget(this, id); Pairs.forget(this, id); Motion.forget(this, id); Past.file(getFilesDir(), id).delete(); Said.forget(Said.file(getFilesDir(), id)); Loader.forget(this, id);
+                if (store.ownKey(id) != null) { final String n = id; final int port = a.optInt("port", 22); final Context c = getApplicationContext(); Thread t = new Thread() { public void run() { try { Shade.key(c, n, "drop", port, null, null); } catch (Exception e) { /* its line stays there, without the key it opens nothing */ } } }; t.start(); try { t.join(6000); } catch (InterruptedException e) { } } // takes the line of this phone off the NAS while it still can
                 Syno s = store.forget(id); final Syno gone = s; runOnUiThread(new Runnable() { public void run() { if (gone != null && !MusicService.list.isEmpty() && MusicService.list.get(0).api == gone) MusicService.command("stop", 0); } }); if (m.equals("remove")) store.remove(id);
                 DocsProvider.changed(this); StatusWidget.draw(this);
-                if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) { Stream.drop(s); s.logout(); }
+                if (!Transfers.needs("/open/")) wipe(OpenProvider.root(this), Long.MAX_VALUE); if (s != null) { Stream.drop(s); Cast.stop(); s.logout(); }
                 return state();
             }
             case "has": return new JSONObject().put("yes", need().has(a.getString("api")));
@@ -357,7 +358,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 runOnUiThread(new Runnable() { public void run() { requestPermissions(p, 8); } });
                 return null;
             }
-            case "buzz": { final int k = !a.optString("k").equals("tick") ? HapticFeedbackConstants.LONG_PRESS : Build.VERSION.SDK_INT >= 34 ? 23 /* GESTURE_THRESHOLD_ACTIVATE */ : 6 /* CONTEXT_CLICK */; runOnUiThread(new Runnable() { public void run() { web.performHapticFeedback(k); } }); return null; }
+            case "buzz": { final int k = a.optString("k").equals("step") ? Build.VERSION.SDK_INT >= 34 ? 27 /* SEGMENT_FREQUENT_TICK */ : HapticFeedbackConstants.CLOCK_TICK : !a.optString("k").equals("tick") ? HapticFeedbackConstants.LONG_PRESS : Build.VERSION.SDK_INT >= 34 ? 23 /* GESTURE_THRESHOLD_ACTIVATE */ : 6 /* CONTEXT_CLICK */; runOnUiThread(new Runnable() { public void run() { web.performHapticFeedback(k); } }); return null; }
             case "ping": { // while the page has no connection it asks every few seconds
                 Syno s = need(); List<HttpURLConnection> old = s.underWay(); if (!s.alive()) return false; sure(s); tell(s);
                 if (a.optBoolean("down")) { s.drop(old); Transfers.revive(getApplicationContext()); } return true;

@@ -27,6 +27,7 @@ public class SafeTest {
         String s = err(q); ck(s.equals("qb:away"), "no NAS at the home address: the password is not sent: " + s);
         nas = new Syno("https://127.0.0.1:1", "u", "p", null, null); q = new Qbit(a[0], "admin", "adminadmin", null); q.nas = nas; s = err(q); ck(s.equals("qb:away"), "the only address is https and does not answer: " + s);
         nas = new Syno(a[1], "u", "p", null, null); nas.home(a[1], null); q = new Qbit(a[0], "admin", "adminadmin", null); q.nas = nas; s = err(q); ck(!s.equals("qb:away"), "the NAS is there: goes on: " + s);
+        nas.home("http://127.0.0.1:1", null); nas.fresh(); s = err(q); ck(s.equals("qb:away"), "another network within half a minute: asked anew, the password is not sent: " + s);
         nas = new Syno("https://10.255.255.1:5001", "u", "p", null, null); q = new Qbit(a[0], "admin", "adminadmin", null); q.nas = nas; s = err(q); ck(!s.equals("qb:away"), "another machine is left alone: " + s);
 
         final File ext = new File(tmp, "ext/id"), in = new File(tmp, "int/id"); write(new File(ext, "x/y.txt"), "one"); write(new File(ext, "z.txt"), "two"); write(new File(tmp, "ext/id.json"), "{\"a\":1}"); new File(ext, "z.txt").setLastModified(1600000000000L); new File(tmp, "int").mkdirs();

@@ -9,7 +9,7 @@ import org.json.*;
 /** Watches ARC Control at work on the loader, so that the shade shows how far it is and how it ended even with Polka closed. Only looks: the work goes on by itself on the NAS. */
 final class Loader {
     private static final int END = 8; private static final long GIVE_UP = 10 * 60000L, LONGEST = 2 * 3600000L;
-    static volatile boolean on, hidden; private static volatile String nas = "", title = "", text = ""; private static volatile int pc = -1;
+    static volatile boolean on, hidden; private static volatile String nas = "", title = "", text = ""; private static volatile int pc = -1; private static Thread eye;
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences("loader", Context.MODE_PRIVATE); }
     private static String kind(Context c, String id) { try { return new JSONObject(WatchJob.prefs(c).getString("arc:" + id, "")).optString("kind"); } catch (JSONException e) { return ""; } }
@@ -23,16 +23,18 @@ final class Loader {
         final Context c = app.getApplicationContext(); if (on) return; on = true; hidden = false; nas = id;
         prefs(c).edit().putString("nas", id).commit(); WatchJob.soon(c, 15 * 60000L); // if Android ends Polka meanwhile, that look tells how it ended
         TransferService.start(c);
-        new Thread("loader") { public void run() {
+        eye = new Thread("loader") { public void run() {
             long from = System.currentTimeMillis(), heard = from; int odd = 0;
             try { while (prefs(c).contains("nas")) {
-                Thread.sleep(4000); long now = System.currentTimeMillis();
+                Thread.sleep(4000); if (!id.equals(prefs(c).getString("nas", ""))) return; long now = System.currentTimeMillis();
                 try { JSONObject st = s.arc("loaderUpdate.cgi?action=status", null); heard = now; int n = Arc.state(st); if (n == 1) { odd = 0; say(c, id, st); } else if (n > 1 || ++odd > 2) { over(c, id, st); return; } }
                 catch (Exception e) { text = "Нет связи с NAS, ждём ответа"; }
                 if (now - heard > GIVE_UP || now - from > LONGEST) { lost(c, id); return; }
             } } catch (InterruptedException e) { } finally { on = false; }
-        } }.start();
+        } }; eye.start();
     }
+    /** The person has left this NAS: no more questions to it, they would sign in again. The work itself goes on there. */
+    static synchronized void forget(Context c, String id) { if (!id.equals(prefs(c).getString("nas", ""))) return; prefs(c).edit().clear().commit(); if (eye != null) eye.interrupt(); }
     /** Says how it ended, once. */
     private static synchronized void over(Context c, String id, JSONObject st) {
         if (!id.equals(prefs(c).getString("nas", ""))) return; prefs(c).edit().clear().commit(); if (Arc.state(st) < 2) return; // put away by hand

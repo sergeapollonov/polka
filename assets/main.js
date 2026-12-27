@@ -19,7 +19,7 @@ function settings() {
     opt('edit', 'Имя NAS', p.name || p.model || '', async () => { s.close(); const n = await askName('Имя NAS', p.name || p.model || '', 'Сохранить'); if (n) { setState(await native('name', { id: S.cur, name: n })); draw(); } }),
     part('Безопасность'), tog('lock', 'lock', 'Вход по отпечатку', 'Скриншоты в приложении отключатся'), opt('folder', 'NAS в окне выбора файла', S.app.docs ? S.app.lock ? 'Включено, без отпечатка' : 'Включено' : 'Выключено', () => { s.close(); docsSheet(); }),
     part(''), opt('phone', 'Polka ' + S.news.mine, S.news.last ? 'Вышла версия ' + S.news.last.ver : 'Версия и обновления', () => { s.close(); aboutSheet(); }), opt('log', 'Диагностика', '', () => { s.close(); diagnose(); }),
-    opt('open', 'Выйти', 'Пароль удалится с телефона', async () => { s.close(); if (!await leaving('Выйти из NAS?', 'Выйти')) return; forgetNotes(S.cur); setState(await native('logout', { id: S.cur })); enter(); }), opt('trash', 'Убрать NAS из списка', '', async () => { s.close(); if (!await leaving('Убрать этот NAS из приложения?', 'Убрать', true)) return; forgetNotes(S.cur); setState(await native('remove', { id: S.cur })); enter(); }, 'bad')); show(); });
+    opt('open', 'Выйти', 'Пароль удалится с телефона', async () => { s.close(); if (!await leaving('Выйти из NAS?', 'Выйти')) return; forgetNotes(S.cur); setState(await native('logout', { id: S.cur, port: T.port })); enter(); }), opt('trash', 'Убрать NAS из списка', '', async () => { s.close(); if (!await leaving('Убрать этот NAS из приложения?', 'Убрать', true)) return; forgetNotes(S.cur); setState(await native('remove', { id: S.cur, port: T.port })); enter(); }, 'bad')); show(); });
 }
 
 /* ---- a new version of Polka ---- */

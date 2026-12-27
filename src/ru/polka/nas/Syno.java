@@ -156,7 +156,9 @@ public class Syno {
     /** Where to go when the home address is of no use. */
     private String rest() { String q = quick; return q != null && System.currentTimeMillis() - quickAt < 300000 ? q : base; }
     /** The phone is on another network: what was found before may not hold there. */
-    public void fresh() { barred = 0; tls = null; tlsBad = 0; if (route.equals(quick)) route = base; quick = null; quickBad = 0; }
+    /** Counts the changes of the network: what was proved in one of them says nothing about another. */
+    volatile int nets;
+    public void fresh() { nets++; barred = 0; tls = null; tlsBad = 0; if (route.equals(quick)) route = base; quick = null; quickBad = 0; }
     public boolean relayed() { return relay && route.equals(quick); }
     /** home, main, quick (QuickConnect, straight to the NAS) or relay (through a server of Synology). */
     public String via() { return atHome() ? "home" : route.equals(quick) ? relay ? "relay" : "quick" : "main"; }
@@ -165,7 +167,7 @@ public class Syno {
     /** Set while passwords and keys are being sent: then only https will do. */
     private final ThreadLocal<Boolean> safe = new ThreadLocal<Boolean>();
 
-    public void home(String url, String pin) { barred = 0; tls = null; tlsBad = 0; proved = false; route = rest(); home = url; homePin = pin; }
+    public void home(String url, String pin) { nets++; barred = 0; tls = null; tlsBad = 0; proved = false; route = rest(); home = url; homePin = pin; }
     /** The host in use now, for connections other than the web API. */
     public String host() throws IOException { return new URL(way()).getHost(); }
     /** All addresses the NAS may answer at besides the web API, the one in use first. */
