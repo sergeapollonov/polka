@@ -20,6 +20,9 @@ final class Feed implements Closeable {
         while (done < len) { long n = (at + done) / BLOCK; int from = (int) ((at + done) % BLOCK); byte[] b = block(n); int k = Math.min(len - done, b.length - from); if (k <= 0) break; System.arraycopy(b, from, to, off + done, k); done += k; }
         return done;
     }
+    /** What is at hand already, without asking for it: 0 if not all of it is, -1 after the end. */
+    synchronized int held(long at, byte[] to, int off, int len) { if (size < 0 || closed) return 0; if (at < 0 || at >= size) return -1; len = (int) Math.min(len, size - at); for (long n = at / BLOCK; n <= (at + len - 1) / BLOCK; n++) if (!have.containsKey(n)) return 0; for (int done = 0; done < len; ) { byte[] b = have.get((at + done) / BLOCK); int from = (int) ((at + done) % BLOCK), k = Math.min(len - done, b.length - from); System.arraycopy(b, from, to, off + done, k); done += k; } return len; }
+    synchronized long known() { return size; }
     private synchronized byte[] block(long n) throws IOException {
         if (need != n) { need = n; turn++; bad = null; notifyAll(); }
         for (;;) { if (closed) throw new IOException("closed"); byte[] b = have.get(n); if (b != null) return b; if (bad != null) { IOException e = bad; bad = null; notifyAll(); throw e; } nap(); }

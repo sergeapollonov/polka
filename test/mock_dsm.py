@@ -74,7 +74,7 @@ class H(BaseHTTPRequestHandler):
         A=a.split(".")[-1]
         def J(k): return json.loads(q[k])
         def it(p):
-            f=FS[p]; return {"path":p,"name":p.split("/")[-1],"isdir":f["isdir"],"additional":{"size":f["size"],"time":{"mtime":f["mtime"]},**({"volume_status":{"freespace":int(311*GB),"totalspace":int(7.2*1024*GB)}} if p.count("/")==1 else {})}}
+            f=FS[p]; return {"path":p,"name":p.split("/")[-1],"isdir":f["isdir"],"additional":{"size":f["size"],"real_path":"/volume1"+p,"owner":{"user":"anna","group":"users"},"perm":{"posix":755},"time":{"mtime":f["mtime"],"crtime":f["mtime"]},**({"volume_status":{"freespace":int(311*GB),"totalspace":int(7.2*1024*GB)}} if p.count("/")==1 else {})}}
         kids=lambda d:[p for p in FS if p.rsplit("/",1)[0]==d]
         if (A,m)==("List","list_share"): return s.ok({"shares":[it(p) for p in kids("")]})
         if (A,m)==("List","getinfo"): return s.ok({"files":[it(p) for p in J("path") if p in FS]})
@@ -176,16 +176,16 @@ PEND={}; CAT=dict(slow=0,off=False,fail=0,vol=True,deny="",same="",dl={},syno=[c
 PK={"SynologyPhotos":["Synology Photos","1.8.2","running"],"FileStation":["File Station","1.4.1","running"],"ContainerManager":["Container Manager","24.0.2","running"],"HyperBackup":["Hyper Backup","4.1.2","stop"]}
 DC={"adguard":["adguard/adguardhome:latest","running"],"jellyfin":["jellyfin/jellyfin:latest","running"],"test-db":["postgres:16","exited"]}
 CERTIN={}
-CONF={"Core.Security.AutoBlock":dict(enable=False,attempts=10,within_mins=5,expire_day=0),"WebDAV.Common":dict(enable_anonymous=False,enable_customized_max_connections=False,enable_depth_infinity=False,enable_http=True,enable_https=False,http_port=5005,https_port=5006,max_connections=32),"Core.Terminal":dict(enable_ssh=False,enable_telnet=False,ssh_port=22,forbid_console=False,ssh_cipher=["a","b"]),"Core.Web.DSM":dict(http_port=5000,https_port=5001,enable_https=True,enable_https_redirect=False,enable_hsts=False,fqdn=None,server_header="nginx"),
+BAN={"deny":{},"allow":{}}; CONF={"Core.SmartBlock":dict(enabled=False,untrust_try=5,untrust_minute=1,untrust_lock=30,trust_try=10,trust_minute=1,trust_lock=30),"Core.Security.AutoBlock":dict(enable=False,attempts=10,within_mins=5,expire_day=0),"WebDAV.Common":dict(enable_anonymous=False,enable_customized_max_connections=False,enable_depth_infinity=False,enable_http=True,enable_https=False,http_port=5005,https_port=5006,max_connections=32),"Core.Terminal":dict(enable_ssh=False,enable_telnet=False,ssh_port=22,forbid_console=False,ssh_cipher=["a","b"]),"Core.Web.DSM":dict(http_port=5000,https_port=5001,enable_https=True,enable_https_redirect=False,enable_hsts=False,fqdn=None,server_header="nginx"),
 "Core.User.PasswordPolicy":dict(enable_reset_passwd_by_email=False,password_must_change=False,strong_password=dict(exclude_username=True,history_num=0,included_numeric_char=True,included_special_char=False,min_length=8,min_length_enable=True,mixed_case=True)),"Core.User.PasswordExpiry":dict(password_expire_enable=False,mail_notification_days=""),"Core.SNMP":dict(enable_snmp=False,rocommunity="",stuck=False)}
-SH=[dict(name=n,desc=d,vol_path="/volume1",is_usb_share=False,hidden=False,encryption=0,enable_recycle_bin=True) for n,d in [("Документы",""),("photo","Общие фото"),("backup","Копии")]]
+SH=[dict(name=n,desc=d,vol_path="/volume1",is_usb_share=False,hidden=False,hide_unreadable=False,encryption=0,enable_recycle_bin=True,recycle_bin_admin_only=True,quota_value=0,share_quota_used=52430) for n,d in [("Документы",""),("photo","Общие фото"),("backup","Копии")]]
 US=[dict(name=n,description=d,email="",expired=e,cannot_chg_passwd=False,passwd_never_expire=True) for n,d,e in [("admin","System default user","now"),("otp","","normal"),("anna","Планшет","normal")]]
 GR={"administrators":["admin","otp"],"users":["admin","otp","anna"],"семья":["anna"]}; PERM={}; TASKS=[dict(id=3,name="Очистка корзины",action="Очистить корзины",enable=True,can_run=True,can_delete=True,can_edit=True,next_trigger_time="2026-12-23 03:00",owner="root",real_owner="root")]
 CE=[dict(id="aa",desc="",is_default=True,valid_till="Mar 12 10:00:00 2027 GMT",subject=dict(common_name="nas.example",sub_alt_name=["nas.example"]),issuer=dict(common_name="R11",organization="Let's Encrypt"),services=[dict(display_name="DSM Desktop Service",service="default",owner="root",isPkg=False,subscriber="system")]),dict(id="bb",desc="Старый",is_default=False,valid_till="Jan 02 10:00:00 2026 GMT",subject=dict(common_name="synology"),issuer=dict(common_name="Synology"),services=[])]
 PX=[]; QS=[]
 EXTRA+=["SYNO."+n for n in CONF]+["SYNO.Core.Share","SYNO.Core.Share.Permission","SYNO.Core.User","SYNO.Core.User.Group","SYNO.Core.Group","SYNO.Core.Group.Member","SYNO.Core.TaskScheduler","SYNO.Core.Certificate","SYNO.Core.Certificate.CRT","SYNO.Core.Certificate.Service","SYNO.Core.AppPortal.ReverseProxy"]
 JSONF={"SYNO.Core.DSMNotify","SYNO.Core.DSMNotify.Strings","SYNO.Core.Terminal","SYNO.Core.SNMP","SYNO.Core.Certificate.CRT"} # these want strings in quotes
-JSONF=set(JSONF)|{"SYNO.Core.Package.Installation","SYNO.Core.Package.Installation.Download","SYNO.Core.Package.Uninstallation","SYNO.Core.Package.Setting.Volume"}
+EXTRA+=["SYNO.Core.Security.AutoBlock.Rules"]; JSONF=set(JSONF)|{"SYNO.Core.Security.AutoBlock.Rules","SYNO.Core.Package.Installation","SYNO.Core.Package.Installation.Download","SYNO.Core.Package.Uninstallation","SYNO.Core.Package.Setting.Volume"}
 NB=[dict(object_id="1_A",title="",preset=True,stack="",items=[]),dict(object_id="1_B",title="Дача",preset=False,stack="",items=[])]
 CBX='<input class="syno-notestation-editor-checkbox" src="data:x" type="image">'
 NT={}
@@ -246,19 +246,35 @@ X4=["SYNO."+x for x in "NoteStation.Notebook NoteStation.Tag NoteStation.FTS Not
 EXTRA+=X4+["SYNO.FileStation.MD5"]; JSONF|={x for x in X4 if "Note" in x or "Docker" in x}
 def settings(s,q,n,m):
     J=lambda k:json.loads(q[k]); QS.append((n,m,{k:v for k,v in q.items() if k!="_sid"})); T=(lambda k:J(k)) if "SYNO."+n in JSONF else (lambda k:q[k])
+    if n=="Core.Security.AutoBlock.Rules":
+        if m=="get": i=J("ip"); return s.ok({"type":next((t for t in BAN if i in BAN[t]),"NA"),"record_date":0,"expire_date":0})
+        l=BAN[J("type")]; o=BAN["allow" if J("type")=="deny" else "deny"]
+        if m=="list": a=J("offset"); k=sorted(l); return s.ok({"ip_info":[dict(ip=i,record_date=l[i][0],expire_date=l[i][1],country="",is_public_ip=False) for i in k[a:a+J("limit")]],"offset":a,"total":len(l)})
+        assert isinstance(J("ip"),list),q
+        if m=="create":
+            assert J("overwrite") is False
+            for i in J("ip"):
+                if i not in o: l[i]=[int(time.time()),int(time.time())+J("block_days")*86400 if J("block_days") else 0]
+            return s.ok()
+        if any(i not in l for i in J("ip")): return s.er(5106)
+        for i in J("ip"): l.pop(i)
+        return s.ok()
     if n in CONF:
         if m=="get": return s.ok(CONF[n])
+        if n=="Core.Security.AutoBlock": assert J("enable_expire")==(J("expire_day")>0),q
         for k,o in CONF[n].items():
             if k=="stuck" or o is None: continue
             if k not in q: return s.er(114)
             CONF[n][k]=T(k) if isinstance(o,str) else J(k)
         return s.ok()
     if n=="Core.Share":
-        if m=="list": return s.ok({"shares":SH})
+        if m=="list": ad=J("additional"); QT=dict(recyclebin=("enable_recycle_bin","recycle_bin_admin_only"),advance_setting=("hide_unreadable",),share_quota=("quota_value","share_quota_used")); hide={k for g,ks in QT.items() if g not in ad for k in ks}; return s.ok({"shares":[{k:v for k,v in x.items() if k not in hide and k not in("name_org","enc_passwd","share_quota")} for x in SH]})
         if m=="delete": SH[:]=[x for x in SH if x["name"] not in J("name")]; return s.ok()
         i=J("shareinfo"); assert i["vol_path"].startswith("/volume")
         if m=="create": SH.append(dict(i,is_usb_share=False,encryption=0)); return s.ok({"name":i["name"]})
-        next(x for x in SH if x["name"]==q["name"]).update(i); return s.ok()
+        x=next(x for x in SH if x["name"]==q["name"]); assert i["encryption"]==(x["encryption"]>0); i=dict(i,encryption=x["encryption"]); x.update(i)
+        if "share_quota" in i: x["quota_value"]=i["share_quota"]
+        return s.ok()
     if n=="Core.Share.Permission":
         k=(q["name"],q["user_group_type"]); names=[u["name"] for u in US] if "user" in k[1] else list(GR)
         if m=="set":

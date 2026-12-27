@@ -231,7 +231,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 runOnUiThread(new Runnable() { public void run() { for (Intent i : ways) try { startActivity(i); return; } catch (RuntimeException e) { /* this phone has no such window: the next way */ } emit("nodocs", "null"); } }); return null;
             }
             case "news": Fresh.set(this, a.getBoolean("on"), a.optBoolean("push")); if (a.optBoolean("push")) askNotes(); return Fresh.json(this);
-            case "newsLook": Fresh.schedule(this); Fresh.look(this, a.optBoolean("force")); return Fresh.json(this);
+            case "newsLook": Fresh.schedule(this); Fresh.look(this, a.optBoolean("force") ? 0 : Math.max(1, a.optInt("gap", 60)) * 60000L); return Fresh.json(this);
             case "newsSeen": Fresh.seen(this, a.getString("ver")); return null;
             case "said": return Said.read(Said.file(getFilesDir(), store.currentId()));
             case "saidClear": Said.forget(Said.file(getFilesDir(), store.currentId())); return null;

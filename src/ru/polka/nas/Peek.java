@@ -46,7 +46,7 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
         watch(me);
     }
     private void watch(final int me) {
-        clock.postDelayed(new Runnable() { public void run() { if (me != id || mp == null) return; if (voice != null) voice.clock(ready ? mp.getCurrentPosition() : 0, ready && mp.isPlaying()); if (ready && mp.isPlaying()) { tell("time", 0, 0); if (video && since == 0) since = SystemClock.elapsedRealtime(); if (video && !told && SystemClock.elapsedRealtime() - since > 2000) { told = true; look(); } } clock.postDelayed(this, 250); } }, 250);
+        clock.postDelayed(new Runnable() { public void run() { if (me != id || mp == null) return; if (voice != null) voice.clock(ready ? mp.getCurrentPosition() : 0, ready && mp.isPlaying()); if (ready && mp.isPlaying()) { tell("time", 0, 0); if (video && since == 0) since = SystemClock.elapsedRealtime(); if (video && voice == null && !told && SystemClock.elapsedRealtime() - since > 700 && dumb(mp)) speak(); if (video && since > 0 && !told && SystemClock.elapsedRealtime() - since > 2000) { told = true; look(); } } clock.postDelayed(this, 250); } }, 250);
     }
     private static Feed.Door door(final Stream.Entry e) { return new Feed.Door() { public Feed.Piece open(long from) throws IOException {
         final HttpURLConnection c = e.api.open(e.name, e.ver, e.method, e.params, "bytes=" + from + "-"); boolean ok = false;
@@ -58,14 +58,14 @@ final class Peek implements TextureView.SurfaceTextureListener, SurfaceHolder.Ca
     static boolean silent(MediaPlayer p) { try { for (MediaPlayer.TrackInfo t : p.getTrackInfo()) if (t.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) return false; return true; } catch (RuntimeException e) { return false; } }
     /** The same question once it plays: the sound is in the film, but nothing decodes it (API 26). */
     static boolean dumb(MediaPlayer p) { try { PersistableBundle b = (PersistableBundle) MediaPlayer.class.getMethod("getMetrics").invoke(p); return b != null && b.getString("android.media.mediaplayer.audio.codec") == null; } catch (Exception e) { return false; } }
-    private void speak() { if (voice != null || item == null) return; voice = new Voice(door(item)); voice.mute(mute); }
+    private void speak() { if (voice != null || item == null) return; voice = new Voice(door(item), feed); voice.mute(mute); }
     private void spin(boolean on) { if (wait != null) wait.setVisibility(on ? View.VISIBLE : View.GONE); }
     private void seen() { if (lit) return; lit = true; spin(false); tell("lit", 0, 0); }
     /** Two seconds in: what was decoded, by what, and did any of it reach the screen. The numbers come from the player itself (API 26). */
     private void look() {
         String s = ""; long frames = -1, lost = 0; boolean dumb = false;
         try { PersistableBundle b = (PersistableBundle) MediaPlayer.class.getMethod("getMetrics").invoke(mp); String p = "android.media.mediaplayer."; if (b != null) { frames = b.getLong(p + "frames", -1); lost = b.getLong(p + "dropped", 0); dumb = dumb(mp); s = b.getString(p + "video.mime", "видео нет") + " " + b.getString(p + "video.codec", "без декодера") + ", " + b.getString(p + "audio.mime", "звука нет") + " " + b.getString(p + "audio.codec", ""); } } catch (Exception e) { s = "без данных"; }
-        if (dumb) speak(); if (voice != null && voice.about().length() > 0) s += ", \u0432 \u0444\u0430\u0439\u043b\u0435 " + voice.about();
+        if (dumb) speak(); else if (frames >= 0 && voice != null && !silent(mp)) { voice.close(); voice = null; } if (voice != null && voice.about().length() > 0) s += ", \u0432 \u0444\u0430\u0439\u043b\u0435 " + voice.about();
         int[] on = new int[2]; view.getLocationInWindow(on); s += ", " + vw + "x" + vh + ", кадров " + frames + ", потеряно " + lost + ", " + (soft ? "текстура" : "поверхность") + " " + view.getWidth() + "x" + view.getHeight() + " в " + on[0] + ":" + on[1] + ", " + (shown ? "открыта" : "закрыта") + ", " + (lit ? "первый кадр был" : "первого кадра не было");
         try { out.say(new JSONObject().put("id", id).put("e", "facts").put("say", s).put("lit", lit || soft && frames > lost).put("has", vw > 0).put("soft", soft).put("on", mp.isPlaying()).put("at", mp.getCurrentPosition()).toString()); } catch (Exception e) { }
     }

@@ -22,14 +22,15 @@ final class Fresh {
         js.schedule(new JobInfo.Builder(JOB, new ComponentName(c, WatchJob.class)).setPeriodic(DAY).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
     }
     /** By hand always, by itself no more than once in twenty hours and only with consent. */
-    static synchronized void look(Context c, boolean byHand) throws Exception {
-        SharedPreferences p = prefs(c); long now = System.currentTimeMillis(); if (!byHand && (!p.getBoolean("on", false) || Math.abs(now - p.getLong("at", 0)) < 20 * 3600000L)) return;
+    /** gap: how fresh, in ms, the last answer must be not to ask again; 0 is the person's own wish, which needs no other consent. */
+    static synchronized void look(Context c, long gap) throws Exception {
+        SharedPreferences p = prefs(c); long now = System.currentTimeMillis(); if (gap > 0 && (!p.getBoolean("on", false) || Math.abs(now - p.getLong("at", 0)) < gap)) return;
         JSONObject o = News.ask(); p.edit().putString("last", o.toString()).putLong("at", now).commit();
     }
     /** The person has seen it in the app: no notification about it any more. */
     static void seen(Context c, String ver) { prefs(c).edit().putString("said", ver).commit(); ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel("news", 15); }
     static void job(Context c) {
-        try { look(c, false); JSONObject l = json(c).optJSONObject("last"); if (l == null || !push(c) || l.optString("ver").equals(prefs(c).getString("said", ""))) return;
+        try { look(c, 20 * 3600000L); JSONObject l = json(c).optJSONObject("last"); if (l == null || !push(c) || l.optString("ver").equals(prefs(c).getString("said", ""))) return;
             ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).notify("news", 15, TransferService.builder(c, "news", "Новые версии Polka", 3).setSmallIcon(R.drawable.ic_note).setContentTitle("Вышла Polka " + l.optString("ver")).setContentText("У вас " + mine(c) + ". Нажмите, чтобы посмотреть, что нового").setAutoCancel(true)
                 .setContentIntent(PendingIntent.getActivity(c, 15, new Intent(c, MainActivity.class).putExtra("tab", "nas"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build()); prefs(c).edit().putString("said", l.optString("ver")).commit();
         } catch (Exception e) { /* tomorrow again */ }

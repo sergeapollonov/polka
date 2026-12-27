@@ -21,6 +21,7 @@ final class Plus {
         if (m.equals("camCan")) return Cams.can(s, a.getInt("id"));
         if (m.equals("camMove")) { Cams.move(s, a.getInt("id"), a.getString("way"), a.getBoolean("on")); return null; }
         if (m.equals("camSpot")) { Cams.spot(s, a.getInt("id"), a.getInt("spot")); return null; }
+        if (m.equals("voice")) return Voice.last;
         if (m.equals("camLive")) return Cams.Live.state(a.getInt("id")).put("sound", Heard.state(a.getInt("id")));
         if (m.equals("camSound")) { Heard.set(c, s, a.getInt("id"), a.getBoolean("on")); return null; }
         if (m.equals("camRecs")) return Cams.records(s, a.getInt("id"), a.getLong("from"), a.getLong("to"), TimeZone.getDefault());

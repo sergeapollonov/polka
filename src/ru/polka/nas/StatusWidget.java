@@ -80,6 +80,7 @@ public class StatusWidget extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.w_root, open(c, 3, new Intent().putExtra("tab", go ? "transfers" : "nas")));
         if (kind != Face.BIG) { bar(v, R.id.w_ring, R.id.w_ring2, full || k.bad, k.pct); v.setTextViewText(R.id.w_pct, k.pct < 0 ? "…" : k.pct + "%"); }
         if (kind == Face.MINI) { two(v, R.id.w_label, R.id.w_label2, k.bad, k.label); if (h < 92) { show(v, R.id.w_label, false); show(v, R.id.w_label2, false); } v.setContentDescription(R.id.w_root, k.name + ": " + k.free + ". " + k.state); return v; }
+        v.setOnClickPendingIntent(R.id.w_free, go ? open(c, 3, new Intent().putExtra("tab", "transfers")) : open(c, 27, new Intent().putExtra("goto", "{\"k\":\"space\"}")));
         v.setTextViewText(R.id.w_name, k.name); v.setTextViewText(R.id.w_time, k.time); v.setTextViewText(R.id.w_free, k.free); two(v, R.id.w_state, R.id.w_state2, k.bad, k.state); v.setOnClickPendingIntent(R.id.w_fresh, tell(c, 21, "fresh"));
         if (kind == Face.STRIP && w < 260) { // two cells: no room for whole phrases
             show(v, R.id.w_fresh, false); if (k.brief != null) v.setTextViewText(R.id.w_free, k.brief); if (k.brief != null && !go) two(v, R.id.w_state, R.id.w_state2, k.bad, k.bad ? k.label : "свободно"); } else show(v, R.id.w_fresh, true);

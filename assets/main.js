@@ -23,8 +23,11 @@ function settings() {
 }
 
 /* ---- a new version of Polka ---- */
-const NEWSWHY = 'Раз в день Polka узнаёт на GitHub номер последней версии. О вас и о NAS ничего не отправляется, но, как любому сайту, GitHub виден ваш IP.';
-let newsDone = false;
+const NEWSWHY = 'При запуске, по кнопке «Обновить» и раз в день в фоне Polka узнаёт на GitHub номер последней версии. О вас и о NAS ничего не отправляется, но, как любому сайту, GitHub виден ваш IP.';
+let newsDone = false, newsHid = 0;
+/* The button of the NAS page: the same question, but at once. What was put off with "later" is shown again. */
+function newsNow() { const v = S.news; if (!v || !v.on) return; native('newsLook', { gap: 1 }).then(n => { S.news = n; if (n.last && mem.get('newsTold', '') === n.last.ver) mem.set('newsTold', ''); if (n.last && S.tab === 'nas' && !S.up && !layers.length) draw(); }).catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) { newsHid = Date.now(); return; } if (newsHid && Date.now() - newsHid > 36e5) { newsDone = false; newsSoon(); } });
 function newsSoon() { if (newsDone || !S.news) return; setTimeout(async () => { if (newsDone || !S.signed || layers.length || S.up || document.hidden) return; newsDone = true; if (!S.news.asked) return newsAsk(); if (!S.news.on) return; try { S.news = await native('newsLook', {}); } catch (e) { return; } if (S.news.last && S.tab === 'nas' && !S.up) draw(); }, 1500); }
 /* A quiet line on the NAS page until the person has said "later"; after that only in the settings. */
 function newsLine() { const l = S.news && S.news.on && S.news.last; return l && mem.get('newsTold', '') !== l.ver ? h('button', { className: 'newv', on: { click: newsSheet } }, 'Вышла Polka ' + l.ver) : null; }
@@ -103,11 +106,12 @@ async function diagnose() {
   t('Образы', async () => { const l = await imagesOf(); return l.length + ' шт., с обновлением ' + l.filter(x => x.upgradable).length; });
   t('Корзина', async () => { const l = await listDir(''); let n = 0, k = 0; await Promise.all([0, 1, 2, 3, 4].map(async () => { while (k < l.length) { const s = l[k++]; try { await listDir(s.path + '/#recycle'); n++; } catch (e) { if (NETERR.includes(e)) throw e; } } })); return 'открывается в ' + n + ' из ' + l.length; });
   t('Ссылки', async () => ((await FS('Sharing', 3, 'list', { offset: 0, limit: 5 })).links || []).length + ' шт.');
+  t('Блокировка по IP', async () => { const n = async type => num((await banAsk('list', { type, offset: 0, limit: 1 })).total); return 'заблокировано ' + await n('deny') + ', доверенных ' + await n('allow'); });
   t('Уведомления DSM', async () => { let l = await dsmNotices(); const n = l.filter(x => x.wait).length; if (n) { await noticeFill(l.raw); l = await dsmNotices(); } return l.length + ' шт.' + (n ? ', текстов догружено ' + (n - l.filter(x => x.wait).length) : '') + ', без текста ' + l.filter(x => x.wait || /^\w+$/.test(x.l[0])).length + (nSaid ? ', ' + nSaid : ''); });
   t('Центр пакетов', async () => { await hubOwn(); const l = await hubAll(), r = (await syno('Core.Package.Server', 2, 'list', { blforcereload: false, blloadothers: false })).packages || [], up = hubFresh(), n = f => r.filter(f).length; return 'каталог ' + l.length + ', из сообщества ' + l.filter(x => x.other).length + ', обновлений ' + up.length + ', через DSM ' + up.filter(p => !p.to.qu).length + ', поля qinst ' + n(x => 'qinst' in x) + ' qupgrade ' + n(x => 'qupgrade' in x) + ' link ' + n(x => x.link) + ' deppkgs ' + n(x => x.deppkgs) + ', том ' + PG.own.filter(p => p.vol).length + ' из ' + PG.own.length + (PG.said && PG.said.length ? '\n  Последняя установка: ' + PG.said.join(' | ') : ''); });
   t('WebDAV', async () => { const pk = davPkg((await syno('Core.Package', 2, 'list', { additional: ['status'] })).packages); if (!pk) return 'нет'; if ((pk.additional || {}).status !== 'running') return pk.version + ', остановлен'; const d = await dset('WebDAV.Common', 'get'); return pk.version + ', HTTPS ' + (d.enable_https ? 'вкл' : 'выкл') + ', HTTP ' + (d.enable_http ? 'вкл' : 'выкл') + ', поля ' + Object.keys(d).join(' '); });
   t('Входы', async () => { const l = (await dset('Core.SyslogClient.Log', 'list', { start: 0, limit: 20, logtype: 'connection', target: 'LOCAL', dir: 'desc' }, false, 1)).items || []; return l.length + ' записей, поля ' + Object.keys(l[0] || {}).join(' '); });
-  t('Предпросмотр', async () => (PK.past ? PK.past + '. Потом ' : '') + PK.why || 'не запускался, откройте видео и повторите');
+  t('Предпросмотр', async () => { const s = await native('voice').catch(() => ''); return ((PK.past ? PK.past + '. Потом ' : '') + PK.why || 'не запускался, откройте видео и повторите') + (s ? ', звук от Polka: ' + s : ''); });
   t('Камеры', async () => { const l = (await native('cams')).list; if (!l.length) return 'нет'; const c = l.find(camOk); let r = l.length + ' шт., состояния ' + l.map(x => x.st).join(' '); if (!c) return r; const v = await native('camCan', { id: c.id }), t = Math.floor(Date.now() / 1000), d = await native('camRecs', { id: c.id, from: t - 86400, to: t }), n = d.list; return r + ', поворот ' + (v.move ? 'есть' : 'нет') + ', записей за сутки ' + d.total + (n.length ? ', время ' + (n[0].at ? 'есть' : 'нет, поля ' + d.shape) : '') + ', эфир ' + (N.camHow || 'не открывали') + ', звук ' + (N.camSound || 'не включали'); });
   t('Окно выбора файла', async () => S.app.docs ? 'включено, Android видит NAS: ' + await native('docsTest') : 'выключено');
   t('История', async () => (await native('past')).length + ' замеров');
