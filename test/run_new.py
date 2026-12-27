@@ -3,7 +3,7 @@ src=open('test/run_ui.py',encoding='utf-8').read(); src=src[:src.index('    pg.g
 src=src.replace('def main():','def main(go):',1)+'    go(pg,ck,W,T,B,D,back,ev,shot,errs)\n'
 exec(compile(src,'run_ui.py','exec'))
 def login(pg):
-    pg.goto("https://polka.local/index.html"); pg.get_by_role("button",name="Ввести адрес").click(); pg.get_by_label("Адрес NAS").fill("192.168.1.10"); pg.get_by_label("Логин DSM").fill("anna"); pg.get_by_label("Пароль").fill("p&ss=ё"); pg.get_by_role("button",name="Войти").click(); pg.get_by_role("button",name="Доверять").click(); pg.locator(".dock").wait_for()
+    pg.goto("https://polka.local/index.html"); pg.get_by_role("button",name="Ввести адрес").click(); pg.get_by_label("Адрес NAS").fill("192.168.1.10"); pg.get_by_label("Логин DSM").fill("anna"); pg.get_by_label("Пароль").fill("p&ss=ё"); pg.get_by_role("button",name="Войти").click(); pg.get_by_role("button",name="Доверять").click(); pg.locator(".dock").wait_for(); pg.locator(".sh",has_text="Что ещё можно настроить").wait_for(); pg.evaluate("closeAll()"); pg.wait_for_timeout(250)
 def go(pg,ck,W,T,B,D,back,ev,shot,errs):
     M.DATA["/Документы/заметки.txt"]="строка один\nстрока два".encode()
     for i,n in enumerate(["01 Вступление.mp3","02 Дорога.flac","10 Финал.mp3"]): M.add("/Документы/Музыка",True); M.add("/Документы/Музыка/"+n,False,5000000,1)

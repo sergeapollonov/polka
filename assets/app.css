@@ -335,3 +335,7 @@ label.f small{display:block;margin-top:5px;font-size:13.5px}label.f select{displ
 body:has(.shade:not(.bye)) #link{bottom:auto;top:calc(12px + var(--st))}body:has(.shade:not(.bye)):has(#link) #toast{bottom:calc(94px + var(--sb))}
 .tsel{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;border-radius:16px;background:var(--ink);color:var(--ground);box-shadow:0 8px 24px #0008;z-index:13;font-size:14.5px;font-weight:600;white-space:nowrap}.tsel[hidden]{display:none}.tsel button{height:46px;padding:0 15px}.tsel button:last-child{padding:0 13px}.tsel svg{width:18px;height:18px;display:block}
 .cpl{display:flex;align-items:center;gap:12px;margin-top:14px}.cpl .bar{flex:1;margin:0!important}
+.offl{margin:4px 0 14px}.sh .offs{display:flex;align-items:center;gap:14px;margin:0;padding:9px 0;color:var(--ink)}.offs svg{width:22px;height:22px;flex:none;color:var(--petrol)}
+.sh .warn+p{margin-top:14px}
+.row.pgr{padding-left:0;padding-top:0;padding-bottom:0}.pgb{flex:1;min-width:0;display:flex;align-items:center;gap:14px;padding:8px 0 8px 16px;text-align:left;min-height:64px}.pgb .txt{flex:1;min-width:0}.row.pgr .chip{margin-right:14px;height:38px}.pkf{padding:2px 14px 6px;display:flex}.pkf .find{width:100%}.pklog{white-space:pre-line;max-height:30vh;overflow:auto;font-size:14px;color:var(--soft);margin:0 0 8px;overflow-wrap:anywhere}.sh .pklog{padding:0}
+.sh h3.sect{margin-left:0;padding-left:0}

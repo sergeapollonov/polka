@@ -157,7 +157,7 @@ class H(BaseHTTPRequestHandler):
             assert J("taskid")=="x1"; return s.ok({"finished":True,"progress":1})
         s.er(103)
 import datetime,random,time,io
-EXTRA=["SYNO.Core.System","SYNO.Core.System.Utilization","SYNO.Storage.CGI.Storage","SYNO.DSM.Network","SYNO.Core.Package","SYNO.Core.Package.Control","SYNO.Docker.Container","SYNO.Core.CurrentConnection","SYNO.Core.SyslogClient.Log","SYNO.Core.Upgrade.Server","SYNO.Core.DSMNotify","SYNO.Core.DSMNotify.Strings"]+[f"SYNO.{t}.{x}" for t in("Foto","FotoTeam") for x in "Browse.Item Browse.Timeline Browse.Album Browse.NormalAlbum Browse.Person Browse.Geocoding Search.Search Thumbnail Download Upload.Item".split()]
+EXTRA=["SYNO.Core.System","SYNO.Core.System.Utilization","SYNO.Storage.CGI.Storage","SYNO.DSM.Network","SYNO.Core.Package","SYNO.Core.Package.Control","SYNO.Core.Package.Server","SYNO.Core.Package.Installation","SYNO.Core.Package.Installation.Download","SYNO.Core.Package.Uninstallation","SYNO.Core.Package.Setting.Volume","SYNO.Docker.Container","SYNO.Core.CurrentConnection","SYNO.Core.SyslogClient.Log","SYNO.Core.Upgrade.Server","SYNO.Core.DSMNotify","SYNO.Core.DSMNotify.Strings"]+[f"SYNO.{t}.{x}" for t in("Foto","FotoTeam") for x in "Browse.Item Browse.Timeline Browse.Album Browse.NormalAlbum Browse.Person Browse.Geocoding Search.Search Thumbnail Download Upload.Item".split()]
 def ranged(s,b):
     a,z=re.match(r"bytes=(\d+)-(\d*)",s.headers["Range"]).groups(); a=int(a); z=int(z) if z else len(b)-1; c=b[a:z+1]
     s.send_response(206); s.send_header("Content-Type","application/octet-stream"); s.send_header("Content-Length",str(len(c))); s.send_header("Content-Range",f"bytes {a}-{z}/{len(b)}"); s.end_headers(); s.wfile.write(c)
@@ -171,6 +171,8 @@ seed_photos()
 T4=4000787030016; T2=2000398934016
 def dk(i,m,z,t,pool,st="normal",sm="normal"): return dict(id=f"sata{i}",name=f"Drive {i}",longName=f"Диск {i}",vendor="Seagate",model=m,size_total=str(z),temp=t,status=st,smart_status=sm,used_by=pool,serial=f"TEST{i:04}",firm="SC60",unc=0)
 DISKS=[dk(1,"ST4000VN006",T4,33,"reuse_1"),dk(2,"ST2000VN004",T2,35,"reuse_1"),dk(3,"ST4000VN006",T4,34,"reuse_1"),dk(4,"ST2000VN004",T2,36,"reuse_1"),dk(5,"ST4000VN006",T4,34,"reuse_1"),dk(6,"ST2000VN004",T2,37,"reuse_1"),dk(7,"ST4000VN006",T4,31,"reuse_1"),dk(8,"ST4000VN006",T4,30,"", "not_use"),dk(9,"ST2000VN004",T2,32,"","not_use"),dk(10,"ST2000VN004",T2,38,"","normal","warning"),dk(11,"MG08ACA16T",16000900661248,41,"reuse_2"),dk(12,"MG08ACA16T",16000900661248,42,"reuse_2"),dict(id="nvme0n1",name="M.2 Drive 1",model="SK hynix",size_total="256060514304",temp=44,status="normal",smart_status="normal",used_by="reuse_3")]
+def cat(i,n,v,**k): return dict(dict(id=i,dname=n,version=v,desc=n+" для NAS",link="https://example.com/"+i+".spk",md5="ab"*16,size=12345678,deppkgs=None,conflictpkgs=None,qinst=True,qupgrade=True,maintainer="Synology Inc.",changelog="<ol><li>Исправлены ошибки.</li><li>Стало быстрее.</li></ol>"),**k)
+PEND={}; CAT=dict(slow=0,off=False,fail=0,vol=True,deny="",same="",dl={},syno=[cat("SynologyPhotos","Synology Photos","1.8.2",deppkgs={"ContainerManager":{}}),cat("ContainerManager","Container Manager","24.0.2",is_security_version=True),cat("HyperBackup","Hyper Backup","4.1.2"),cat("WebDAVServer","WebDAV Server","2.4.10"),cat("NoteStation","Note Station","2.7.0",deppkgs={"NodeX":{}}),cat("NodeX","Node X","20.1"),cat("Mail","Mail Server","1.7",qinst=False)],other=[cat("tvh","Tvheadend","4.3",maintainer="SynoCommunity")]); PT={}; PLOG=[]
 PK={"SynologyPhotos":["Synology Photos","1.8.2","running"],"FileStation":["File Station","1.4.1","running"],"ContainerManager":["Container Manager","24.0.2","running"],"HyperBackup":["Hyper Backup","4.1.2","stop"]}
 DC={"adguard":["adguard/adguardhome:latest","running"],"jellyfin":["jellyfin/jellyfin:latest","running"],"test-db":["postgres:16","exited"]}
 CERTIN={}
@@ -183,6 +185,7 @@ CE=[dict(id="aa",desc="",is_default=True,valid_till="Mar 12 10:00:00 2027 GMT",s
 PX=[]; QS=[]
 EXTRA+=["SYNO."+n for n in CONF]+["SYNO.Core.Share","SYNO.Core.Share.Permission","SYNO.Core.User","SYNO.Core.User.Group","SYNO.Core.Group","SYNO.Core.Group.Member","SYNO.Core.TaskScheduler","SYNO.Core.Certificate","SYNO.Core.Certificate.CRT","SYNO.Core.Certificate.Service","SYNO.Core.AppPortal.ReverseProxy"]
 JSONF={"SYNO.Core.DSMNotify","SYNO.Core.DSMNotify.Strings","SYNO.Core.Terminal","SYNO.Core.SNMP","SYNO.Core.Certificate.CRT"} # these want strings in quotes
+JSONF=set(JSONF)|{"SYNO.Core.Package.Installation","SYNO.Core.Package.Installation.Download","SYNO.Core.Package.Uninstallation","SYNO.Core.Package.Setting.Volume"}
 NB=[dict(object_id="1_A",title="",preset=True,stack="",items=[]),dict(object_id="1_B",title="Дача",preset=False,stack="",items=[])]
 CBX='<input class="syno-notestation-editor-checkbox" src="data:x" type="image">'
 NT={}
@@ -338,7 +341,37 @@ def extra(s,q,a,m):
         r=random.random; return s.ok({"cpu":{"user_load":int(6+r()*16),"system_load":int(3+r()*5),"other_load":0},"memory":{"real_usage":int(40+r()*2),"total_real":32768000},"network":[{"device":"total","rx":int(4e6+r()*3e7),"tx":int(1e6+r()*5e6)}]})
     if n=="Storage.CGI.Storage": return s.ok({"disks":DISKS,"storagePools":[dict(id="reuse_1",device_type="shr_with_2_disk_protect",disks=[f"sata{i}" for i in range(1,8)]),dict(id="reuse_2",device_type="raid_1",disks=["sata11","sata12"]),dict(id="reuse_3",device_type="basic",disks=["nvme0n1"])],"volumes":[dict(id="volume_1",vol_path="/volume1",fs_type="btrfs",device_type="shr_with_2_disk_protect",status="normal",pool_path="reuse_1",size={"total":str(14*10**12),"used":str(77*10**11)}),dict(id="volume_2",vol_path="/volume2",fs_type="ext4",device_type="raid_1",status="normal",pool_path="reuse_2",size={"total":str(16*10**12),"used":str(148*10**11)})]})
     if n=="DSM.Network": return s.ok({"interfaces":[{"id":"eth0","mac":"00-11-32-AA-BB-CC"}]})
-    if n=="Core.Package": J("additional"); return s.ok({"packages":[dict(id=k,name=v[0],version=v[1],additional={"status":v[2],"startable":k!="FileStation"}) for k,v in PK.items()]})
+    if n=="Core.Package":
+        for i,e in list(PEND.items()):
+            e[0]-=1
+            if e[0]<=0: PEND.pop(i); PK[i][2]="stop" if CAT["off"] else e[1]
+        J("additional"); return s.ok({"packages":[dict(id=k,name=v[0],version=v[1],additional={"status":v[2],"startable":k!="FileStation","install_type":"system" if k=="FileStation" else "","is_uninstall_pages":k=="HyperBackup","installed_info":{"path":"/volume1/@appstore/"+k}}) for k,v in PK.items()]})
+    if n=="Core.Package.Server":
+        if CAT["fail"]: return s.er(CAT["fail"])
+        return s.ok({"packages":CAT["other"] if J("blloadothers") else CAT["syno"],"beta_packages":[]})
+    if n=="Core.Package.Setting.Volume": return s.ok({"default_vol":"/volume1"}) if CAT["vol"] else s.er(4501)
+    if n=="Core.Package.Uninstallation": PLOG.append((m,J("id"))); PK.pop(J("id")); return s.ok({"message":"","worker_message":[]})
+    if n=="Core.Package.Installation.Download": i=J("taskid")[len("@SYNOPKG_DOWNLOAD_"):]; return s.ok(dict(id=i,filename="/volume1/@tmp/synopkg/x/"+J("taskid"),install_type="",install_reboot=False,status="non_installed",**CAT["dl"]))
+    if n=="Core.Package.Installation":
+        pre="@SYNOPKG_DOWNLOAD_"; cat={x["id"]:x for x in CAT["syno"]+CAT["other"]}
+        if m=="get_queue": return s.ok({"queue":[{"pkg":i} for i in PEND],"paused_pkgs":[]})
+        if m=="check": return s.ok({"volume_list":[{"mount_point":"/volume1","size_free":"8000000000000"},{"mount_point":"/volume2","size_free":"900000000000"}],"volume_path":"/volume1"})
+        if m=="delete": PLOG.append((m,J("path"))); return s.ok()
+        if m=="upgrade":
+            i=J("name"); assert J("blqinst") is True and J("volume_path")=="/volume1" and J("is_syno") is (i not in [x["id"] for x in CAT["other"]]),q; PLOG.append((m,i,J("installrunpackage")))
+            if CAT["deny"]==i: return s.er(4532)
+            PT[pre+i]=[0,"up"]; return s.ok({"progress":1e-05,"taskid":pre+i})
+        if m=="install" and "url" in q: i=J("name"); x=cat[i]; assert J("url")==x["link"] and J("checksum")==x["md5"] and J("filesize")==x["size"] and J("blqinst") is False; PT[pre+i]=[0,"dl"]; PLOG.append(("download",i)); return s.ok({"progress":1e-05,"taskid":pre+i})
+        if m=="install": i=J("path").split(pre)[1]; assert J("check_codesign") is True and J("extra_values")=="{}"; PLOG.append((m,i,J("volume_path"))); PK[i]=[cat[i]["dname"],cat[i]["version"],"running"]; return s.ok({"packageName":cat[i]["dname"],"worker_message":[]})
+        if m=="status":
+            k=J("task_id"); 
+            if k not in PT: return s.ok(dict(finished=True,installing=False,success=False,taskid=k)) if CAT.get("false") else s.er(4500)
+            p=PT[k]; p[0]+=1; i=k[len(pre):]
+            if p[1]=="dl": return s.ok(dict(finished=p[0]>3,installing=False,progress=min(1,p[0]/4),success=True,taskid=k))
+            if p[0]>4:
+                PT.pop(k)
+                if CAT["same"]!=i: PK[i][1]=cat[i]["version"]; PEND[i]=[CAT["slow"],PK[i][2]]; PK[i][2]="stop" if CAT["slow"] else PK[i][2]
+            return s.ok(dict(finished=False,installing=p[0]>3,progress=min(.99,p[0]/4),success=True,taskid=k))
     if n=="Core.Package.Control": PK[J("id")[0]][2]="running" if m=="start" else "stop"; return s.ok()
     if n=="Docker.Container":
         if m=="list": return s.ok({"containers":[dict(name=k,id="id-"+k,image=v[0],status=v[1]) for k,v in DC.items()]})

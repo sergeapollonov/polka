@@ -51,7 +51,7 @@ function drawLogin(msg, st) {
     const enterAt = x => native('login', { url: x, user: st.user, pass: st.pass, otp: (st.otp || '').replace(/\s/g, ''), remember: st.keep, pin: pin || null });
     try { if (bare) { const w = await dsmAt(r0); if (!w.url) throw { no: sayNo(w, r0) }; u = w.url; } // a name without a port: DSM may be on 5001 or behind a proxy on 443
       setState(await enterAt(u));
-      await enter(); if (S.up && !S.up.dest && !S.up.space) setDest(); return; }
+      await enter(); if (S.up && !S.up.dest && !S.up.space) setDest(); greet(); return; }
     catch (e) { btn.disabled = false; btn.textContent = 'Войти'; if (e && e.no) return say(e.no); const s = String(e);
       if (s === 'notdsm') { const w = await dsmAt(r0).catch(() => null); if (w && w.seen) return say(sayNo(w, r0)); }
       if (s.startsWith('cert:')) return sheet(x => x.set(h('h2', null, 'Это точно ваш NAS?'), h('p', null, 'Android не знает этот сертификат. Для домашнего NAS это обычно, но сверьте отпечаток SHA-256 с сертификатом в DSM: «Безопасность», «Сертификат». Если адрес чужой или сеть общественная, не продолжайте.'), h('div', { className: 'fp' }, s.slice(5)), h('div', { className: 'btns' }, h('button', { className: 'btn', on: { click: () => x.close() } }, 'Отмена'), h('button', { className: 'btn go', on: { click: () => { x.close(); run(s.slice(5)); } } }, 'Доверять'))));
