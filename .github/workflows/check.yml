@@ -12,7 +12,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq openjdk-21-jdk aapt apksigner zipalign dalvik-exchange libandroid-23-java android-framework-res openssh-server
+          sudo apt-get install -yq openjdk-21-jdk aapt apksigner zipalign dalvik-exchange libandroid-23-java android-framework-res libandroid-json-org-java openssh-server ffmpeg
           sudo pip install --break-system-packages -q playwright pillow
           python3 -m playwright install --with-deps chromium
       - name: Build
