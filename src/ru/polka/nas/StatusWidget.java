@@ -36,6 +36,13 @@ public class StatusWidget extends AppWidgetProvider {
         WatchJob.prefs(c).edit().remove("miss:" + id).apply(); draw(c);
     }
     static void copies(Context c, String id, String line) { prefs(c).edit().putString("copy:" + id, line).apply(); }
+    static void fans(Context c, String id, String line) { SharedPreferences p = prefs(c); if (line.equals(p.getString("fans:" + id, ""))) return; p.edit().putString("fans:" + id, line).apply(); draw(c); }
+    /** Without ARC Control there is nobody to ask, so one refusal is enough for a day. */
+    static void fans(Context c, String id, Syno s) { SharedPreferences p = prefs(c); if (System.currentTimeMillis() - p.getLong("nofan:" + id, 0) < 86400000L) return; try { fans(c, id, Face.fans(s.arc("getFanCurves.cgi", null))); } catch (Exception e) { if ("NOARC".equals(e.getMessage())) { p.edit().putLong("nofan:" + id, System.currentTimeMillis()).apply(); fans(c, id, ""); } } }
+    private static void line(Context c, String key, String v) { SharedPreferences p = prefs(c); if (v.equals(p.getString(key, ""))) return; p.edit().putString(key, v).apply(); draw(c); }
+    /** What the page has just read about the UPS or the external disks. The disks are never asked about from here: DSM wakes them to answer. */
+    static void heard(Context c, String id, String api, JSONObject r) { if (api.equals("SYNO.Core.ExternalDevice.UPS") && r.has("status")) line(c, "ups:" + id, Face.ups(r)); else if (api.equals("SYNO.Core.ExternalDevice.Storage.USB")) line(c, "usb:" + id, Face.usb(r)); }
+    static void ups(Context c, String id, Syno s) { try { line(c, "ups:" + id, Face.ups(s.call("SYNO.Core.ExternalDevice.UPS", 1, "get", new HashMap<String, String>()))); } catch (Syno.ApiError e) { line(c, "ups:" + id, ""); } catch (IOException e) { /* not known this time */ } }
     /** The look that was asked for is over. */
     static void settled(Context c) { if ("Обновляем".equals(prefs(c).getString("word", ""))) prefs(c).edit().remove("word").apply(); draw(c); }
 
@@ -52,7 +59,7 @@ public class StatusWidget extends AppWidgetProvider {
     }
     /** Everything there is to say, read once for all the widgets. */
     private static final class Look {
-        String name, free, brief, state, time, label, shots = "", copy = ""; boolean bad, gone, wake, copyBad; int pct = -1; JSONArray vols = new JSONArray(), disks = new JSONArray(); final Tally.Out going = Status.last;
+        String name, free, brief, state, time, label, shots = "", copy = "", fans = "", ups = "", usb = ""; boolean upsBad; boolean bad, gone, wake, copyBad; int pct = -1; JSONArray vols = new JSONArray(), disks = new JSONArray(); final Tally.Out going = Status.last;
         Look(Context c) {
             Store s = new Store(c); String id = s.currentId(); JSONObject n = s.find(id), o = null; SharedPreferences p = prefs(c); try { o = new JSONObject(p.getString(id, "")); } catch (JSONException e) { }
             name = n == null ? "Polka" : n.optString("name").length() > 0 ? n.optString("name") : n.optString("model").length() > 0 ? n.optString("model") : "NAS"; java.text.DateFormat f = android.text.format.DateFormat.getTimeFormat(c); gone = WatchJob.prefs(c).getInt("miss:" + id, 0) >= 2; wake = gone && !macs(c).isEmpty();
@@ -64,7 +71,7 @@ public class StatusWidget extends AppWidgetProvider {
             }
             if (going != null) { free = going.title; brief = Face.brief(going.title); pct = going.pc; state = going.text.length() > 0 ? going.text : "Начинаем"; label = going.end ? "готово" : going.down ? "скачивание" : "загрузка"; bad = false; }
             if (System.currentTimeMillis() - p.getLong("wordAt", 0) < 60000 && p.getString("word", "").length() > 0) time = p.getString("word", "");
-            String y = p.getString("copy:" + id, ""); if (y.length() > 1) { copyBad = y.charAt(0) == '!'; copy = y.substring(1); }
+            if (!gone) { fans = p.getString("fans:" + id, ""); usb = p.getString("usb:" + id, ""); String u = p.getString("ups:" + id, ""); if (u.length() > 1) { upsBad = u.charAt(0) == '!'; ups = u.substring(1); } } String y = p.getString("copy:" + id, ""); if (y.length() > 1) { copyBad = y.charAt(0) == '!'; copy = y.substring(1); }
             SharedPreferences b = Backup.prefs(c); if (b.getBoolean("on", false) && id != null && id.equals(b.getString("nas", ""))) { long at = b.getLong("last", 0); shots = b.getString("error", "").length() > 0 ? "Автозагрузка фото остановилась" : at == 0 ? "Автозагрузка фото включена" : "Фото проверены " + (android.text.format.DateUtils.isToday(at) ? "в " + f.format(new Date(at)) : new java.text.SimpleDateFormat("dd.MM", Locale.ROOT).format(new Date(at))) + ", отправлено " + b.getInt("sent", 0); }
         }
     }
@@ -92,14 +99,15 @@ public class StatusWidget extends AppWidgetProvider {
         return v;
     }
     private static boolean big(Context c, RemoteViews v, Look k, int w, int h, boolean full) {
-        String p = c.getPackageName(); Face.Fit f = Face.fit(w, h, k.state.length(), k.going != null ? 0 : k.vols.length(), k.disks.length(), k.shots.length() > 0, k.copy.length() > 0);
+        String p = c.getPackageName(); Face.Fit f = Face.fit(w, h, k.state.length(), k.going != null ? 0 : k.vols.length(), k.disks.length(), k.ups.length() > 0, k.fans.length() > 0, k.usb.length() > 0, k.shots.length() > 0, k.copy.length() > 0);
         v.setTextViewTextSize(R.id.w_free, TypedValue.COMPLEX_UNIT_SP, k.going != null ? w < 230 ? 15 : 17 : w < 190 ? 17 : 22);
-        show(v, R.id.w_total, !f.vols); bar(v, R.id.w_bar, R.id.w_bar2, full, k.pct); show(v, R.id.w_vols, f.vols); show(v, R.id.w_disks, f.rows > 0); show(v, R.id.w_shots, f.shots); show(v, R.id.w_copy, false); show(v, R.id.w_copy2, false);
+        show(v, R.id.w_total, !f.vols); bar(v, R.id.w_bar, R.id.w_bar2, full, k.pct); show(v, R.id.w_vols, f.vols); show(v, R.id.w_disks, f.rows > 0); show(v, R.id.w_ups, false); show(v, R.id.w_ups2, false); if (f.ups) two(v, R.id.w_ups, R.id.w_ups2, k.upsBad, k.ups); show(v, R.id.w_usb, f.usb); if (f.usb) v.setTextViewText(R.id.w_usb, k.usb); show(v, R.id.w_fans, f.fans); show(v, R.id.w_shots, f.shots); show(v, R.id.w_copy, false); show(v, R.id.w_copy2, false);
         if (f.vols) { v.removeAllViews(R.id.w_vols); for (int i = 0; i < k.vols.length(); i++) { JSONObject x = k.vols.optJSONObject(i); int u = Face.used(x.optDouble("t"), x.optDouble("f")); RemoteViews r = new RemoteViews(p, u >= 90 ? R.layout.w_vol2 : R.layout.w_vol); r.setTextViewText(R.id.v_name, x.optString("n")); r.setProgressBar(R.id.v_bar, 100, u, false); r.setTextViewText(R.id.v_free, Tally.size(x.optDouble("f"))); v.addView(R.id.w_vols, r); } }
         if (f.rows > 0) {
             v.removeAllViews(R.id.w_disks); int n = k.disks.length(), cols = Math.min(f.cols, (n + f.rows - 1) / f.rows);
             for (int i = 0; i < f.rows; i++) { RemoteViews r = new RemoteViews(p, R.layout.w_row); for (int j = 0; j < cols; j++) { JSONObject x = k.disks.optJSONObject(i * cols + j); if (x == null) { r.addView(R.id.d_row, new RemoteViews(p, R.layout.w_gap)); continue; } int s = x.optInt("s"), t = x.optInt("t"); RemoteViews d = new RemoteViews(p, s == 2 ? R.layout.w_disk2 : s == 1 ? R.layout.w_disk1 : R.layout.w_disk); d.setTextViewText(R.id.d_temp, t > 0 ? t + "°" : "–"); d.setTextViewText(R.id.d_name, x.optString("n")); r.addView(R.id.d_row, d); } v.addView(R.id.w_disks, r); }
         }
+        if (f.fans) { v.setTextViewText(R.id.w_fans, k.fans); v.setOnClickPendingIntent(R.id.w_fans, open(c, 28, new Intent().putExtra("goto", "{\"k\":\"fans\"}"))); }
         if (f.shots) v.setTextViewText(R.id.w_shots, k.shots); if (f.copy) two(v, R.id.w_copy, R.id.w_copy2, k.copyBad, k.copy); return f.buttons;
     }
 }

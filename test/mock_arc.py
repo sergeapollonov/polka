@@ -19,9 +19,10 @@ def cgi(name,q,post,body):
         if a in("update","rebuild","both"): need(); A["job"]=dict(success=True,status="running",step="download",percent=5,message="Downloading",job=a,tag=q.get("tag","")); A["tick"]=0; return ok(started=True,job=a)
         if a=="status":
             if A["job"]["status"]=="running": A["tick"]+=1; A["job"].update(percent=min(100,A["tick"]*35),message="Building the ramdisk"); 
+            if A["tick"]>=2 and A.get("bad"): A["job"].update(status="error",error="No space left on the loader disk")
             if A["tick"]>=3 and A["job"]["status"]=="running": A["job"].update(status="success",percent=100,message="Done. Reboot to finish.")
             return A["job"]
-        if a=="log": return "line 1\nline 2 built\n"
+        if a=="log": return "line 1\n\x1b[32mline 2 built\x1b[0m\n 10%\r 99%\r\n"+"".join("+ step %d\n"%i for i in range(A["tick"]*30))+("ERROR: no space\n" if A.get("bad") else "")
         if a=="dismiss": need(); A["job"]=dict(success=True,status="idle",step="",percent=0,message=""); return ok()
         if a=="targets": return ok(stable="5.0.16",beta="5.1.0b2")
         if a=="rollback-status": return ok(loader="arc",supported=True,auto="3",deps=[dict(name="modules",version="26.12")],rollback=dict(kept=True,version="5.0.8"))
@@ -155,3 +156,48 @@ def tele(port,ssdp):
             b,f=k.recvfrom(4096)
             if b"MediaRenderer" in b: k.sendto(b"HTTP/1.1 200 OK\r\nLOCATION: http://127.0.0.1:%d/desc.xml\r\nST: x\r\n\r\n"%port,f); k.sendto(b"HTTP/1.1 200 OK\r\nLocation: http://127.0.0.9:%d/evil.xml\r\n\r\n"%port,f)
     threading.Thread(target=run,daemon=True).start()
+
+CASTGOT=[]
+def castv(port,mdns,pem):
+    """A TV with Google Cast: takes the file from the address, as a real one."""
+    import socket,ssl,struct,urllib.request
+    def fld(m):
+        i=0; r={}
+        def num():
+            nonlocal i; v=s=0
+            while True:
+                x=m[i]; i+=1; v|=(x&127)<<s; s+=7
+                if x<128: return v
+        while i<len(m):
+            t=num()
+            if t&7==0: r[t>>3]=num()
+            else: l=num(); r[t>>3]=m[i:i+l].decode(); i+=l
+        return r
+    def msg(a,b,ns,o):
+        def f(n,s):
+            s=s.encode(); l=len(s); q=bytes([n<<3|2])
+            while l>127: q+=bytes([l&127|128]); l>>=7
+            return q+bytes([l])+s
+        m=b"\x08\x00"+f(2,a)+f(3,b)+f(4,ns)+b"\x28\x00"+f(6,json.dumps(o)); return struct.pack(">I",len(m))+m
+    N="urn:x-cast:com.google.cast."
+    def talk(k):
+        try:
+            k.sendall(msg("receiver-0","sender-0",N+"tp.heartbeat",dict(type="PING"))); f=k.makefile("rb"); ap=dict(appId="CC1AD845",transportId="web-7",sessionId="s7")
+            while True:
+                n=struct.unpack(">I",f.read(4))[0]; r=fld(f.read(n)); assert r[1]==0 and r[5]==0; o=json.loads(r[6]); CASTGOT.append((r[3],o["type"]))
+                if o["type"]=="LAUNCH": k.sendall(msg("receiver-0","*",N+"receiver",dict(type="RECEIVER_STATUS",requestId=o["requestId"],status=dict(volume={})))); k.sendall(msg("receiver-0","*",N+"receiver",dict(type="RECEIVER_STATUS",requestId=0,status=dict(applications=[ap]))))
+                if o["type"]=="LOAD":
+                    assert r[3]=="web-7"; md=o["media"]
+                    if md["contentType"].startswith("video/x-odd"): k.sendall(msg("web-7","sender-0",N+"media",dict(type="LOAD_FAILED",requestId=o["requestId"]))); continue
+                    b=urllib.request.build_opener(urllib.request.ProxyHandler({})).open(md["contentId"]).read(); CASTGOT.append(("file",b,md["contentType"],md["metadata"]["title"])); k.sendall(msg("web-7","sender-0",N+"media",dict(type="MEDIA_STATUS",requestId=o["requestId"],status=[dict(playerState="PLAYING")])))
+                    if b.endswith(b"!"): k.close(); return
+        except Exception as e: CASTGOT.append(("end",str(e)[:60]))
+    c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(pem); q=socket.create_server(("127.0.0.1",port))
+    def door():
+        while True: a,_=q.accept(); threading.Thread(target=lambda a=a:talk(c.wrap_socket(a,server_side=True)),daemon=True).start()
+    threading.Thread(target=door,daemon=True).start(); u=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); u.bind(("127.0.0.1",mdns))
+    def ans():
+        while True:
+            b,f=u.recvfrom(4096)
+            if b"\x0b_googlecast\x04_tcp\x05local\x00" in b: fn="fn=Зал".encode(); u.sendto(b[:2]+b"\x84\x00\x00\x00\x00\x01"+b"\x00"*4+b"\x0b_googlecast\x04_tcp\x05local\x00"+bytes([5])+b"id=12"+bytes([len(fn)])+fn+bytes([4])+b"ca=1",f)
+    threading.Thread(target=ans,daemon=True).start()

@@ -32,7 +32,7 @@ final class Backup {
         SharedPreferences p = prefs(c);
         return new JSONObject().put("on", p.getBoolean("on", false)).put("nas", p.getString("nas", "")).put("wifi", p.getBoolean("wifi", true)).put("charge", p.getBoolean("charge", false))
             .put("src", src(p)).put("dirs", new JSONArray(dirs(p))).put("last", p.getLong("last", 0)).put("sent", p.getInt("sent", 0)).put("had", p.getInt("had", 0)).put("failed", bad(p).size())
-            .put("error", p.getString("error", "")).put("allowed", allowed(c)).put("always", p.getBoolean("always", false)).put("team", p.getBoolean("team", false)).put("exempt", ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isIgnoringBatteryOptimizations(c.getPackageName())).put("running", running.get()).put("done", done).put("total", total).put("name", current);
+            .put("error", p.getString("error", "")).put("allowed", allowed(c)).put("always", p.getBoolean("always", false)).put("team", p.getBoolean("team", false)).put("dest", p.getString("dest", "")).put("lay", p.getString("lay", Dirs.PHONE)).put("exempt", ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isIgnoringBatteryOptimizations(c.getPackageName())).put("running", running.get()).put("done", done).put("total", total).put("name", current);
     }
     /** Where the pictures come from: the camera, every folder or those that were chosen. */
     private static String src(SharedPreferences p) { return p.getString("src", p.getBoolean("camera", true) ? Dirs.CAMERA : Dirs.ALL); }
@@ -51,11 +51,11 @@ final class Backup {
     }
     static void configure(Context c, JSONObject a, String nas) throws JSONException {
         synchronized (CHOICE) { SharedPreferences p = prefs(c); boolean on = a.getBoolean("on"), was = p.getBoolean("on", false), team = p.getBoolean("team", false);
-        SharedPreferences.Editor e = p.edit().putBoolean("on", on).putBoolean("wifi", a.getBoolean("wifi")).putBoolean("charge", a.getBoolean("charge")).putString("src", a.getString("src")).putStringSet("dirs", strings(a.optJSONArray("dirs"))).putBoolean("always", a.optBoolean("always")).putBoolean("team", a.optBoolean("team"));
+        SharedPreferences.Editor e = p.edit().putBoolean("on", on).putBoolean("wifi", a.getBoolean("wifi")).putBoolean("charge", a.getBoolean("charge")).putString("src", a.getString("src")).putStringSet("dirs", strings(a.optJSONArray("dirs"))).putBoolean("always", a.optBoolean("always")).putBoolean("team", a.optBoolean("team")).putString("dest", Dirs.dest(a.optString("dest"))).putString("lay", a.optString("lay", Dirs.PHONE)); boolean moved = !Dirs.dest(a.optString("dest")).equals(p.getString("dest", "")) || !a.optString("lay", Dirs.PHONE).equals(p.getString("lay", Dirs.PHONE));
         boolean other = !a.getString("src").equals(src(p)) || !strings(a.optJSONArray("dirs")).equals(dirs(p)); if (other) e.putLong("base", p.getLong("mark", 0)); // another choice of folders is for what comes next...
         Set<String> old = strings(a.optJSONArray("fill")), fresh = strings(a.optJSONArray("late")); if (on && was) e.putStringSet("fill", Dirs.add(Dirs.drop(fill(p), fresh), old, old.isEmpty() ? 0 : newest(c))).putStringSet("late", Dirs.late(Dirs.less(late(p), old), fresh, System.currentTimeMillis() / 1000)); // ...unless the old ones are wanted too
         if (on && !was) { long m = a.getBoolean("old") ? 0 : newest(c); e.putLong("mark", m).putLong("base", m).remove("seen").remove("fill").remove("late"); e.putString("nas", nas).putInt("sent", 0).putInt("had", 0).remove("bad").putLong("since", 0).putLong("added", 0).putString("version", MediaStore.getVersion(c)).putString("error", ""); }
-        e.commit(); if (other || !old.isEmpty() || !fresh.isEmpty() || on && !was || a.optBoolean("team") != team) chosen++; if (!on) stop = true; }
+        e.commit(); if (other || !old.isEmpty() || !fresh.isEmpty() || on && !was || a.optBoolean("team") != team || moved) chosen++; if (!on) stop = true; }
         schedule(c); Watcher.keep(c);
     }
     static final int FRESH = 13; static final Uri[] MEDIA = { Uri.parse("content://media/external/images/media"), Uri.parse("content://media/external/video/media") };
@@ -143,14 +143,14 @@ final class Backup {
         try {
             if (!allowed(c)) throw new IOException("PERMISSION");
             final int mine = chosen; renumbered(c); final boolean again = byHand || !bad(p).isEmpty() && Math.abs(System.currentTimeMillis() - p.getLong("badAt", 0)) > 86400000L; if (again) p.edit().putLong("badAt", System.currentTimeMillis()).commit(); // the failed ones get another try once a day
-            q = c.getContentResolver().query(FILES, new String[] { "_id", "_display_name", "_size", "date_modified", "media_type", "date_added", "relative_path" }, where(c, again), null, "_id ASC");
+            q = c.getContentResolver().query(FILES, new String[] { "_id", "_display_name", "_size", "date_modified", "media_type", "date_added", "relative_path", "datetaken" }, where(c, again), null, "_id ASC");
             if (!p.contains("base")) p.edit().putLong("base", p.getLong("mark", 0)).commit(); // from a version that did not look back
             final long now = System.currentTimeMillis() / 1000; int n = 0; long sum = 0; while (q != null && q.moveToNext()) if (Marks.ready(q.getLong(3), now)) { n++; sum += Math.max(0, q.getLong(2)); } else later = true; total = n; if (q != null) q.moveToPosition(-1); size = sum; long before = 0; Transfers.ping(true); if (n == 0) return ok = true; // the NAS need not be woken
             TransferService.start(c); // kept alive by the service if Android lets it start now
             Syno s = new Store(c).syno(p.getString("nas", ""));
             try { s.checkHome(); } catch (IOException e) { /* not at home */ }
             Set<String> held = new HashSet<String>(); 
-            final String space = p.getBoolean("team", false) ? "SYNO.FotoTeam" : "SYNO.Foto"; int refused = 0;
+            final String space = p.getBoolean("team", false) ? "SYNO.FotoTeam" : "SYNO.Foto"; final String dest = p.getString("dest", ""), lay = p.getString("lay", Dirs.PHONE); int refused = 0;
             while (q != null && q.moveToNext()) {
                 if (stop) break; if (mine != chosen) { asked = true; break; } // other folders or another place: start again with them
                 String dir = q.isNull(6) ? "" : q.getString(6);
@@ -158,7 +158,8 @@ final class Backup {
                 if (!Marks.ready(q.getLong(3), now)) { held.add(dir); continue; }
                 long id = q.getLong(0); current = String.valueOf(q.getString(1)); String key;
                 picture(c, id, q.getInt(4) == 3);
-                try { key = send(c, s, space, id, current, q.getLong(2), q.getLong(3) * 1000, q.getInt(4) == 3) ? "sent" : "had"; }
+                String to = dest.isEmpty() ? null : Dirs.place(dest, lay, dir, q.getLong(7) > 0 ? q.getLong(7) : q.getLong(3) * 1000, TimeZone.getDefault());
+                try { key = send(c, s, space, to, id, current, q.getLong(2), q.getLong(3) * 1000, q.getInt(4) == 3) ? "sent" : "had"; }
                 catch (FileNotFoundException e) { if (!allowed(c)) throw new IOException("PERMISSION"); key = there(c, id) ? "bad" : null; } // null: deleted meanwhile
                 catch (Syno.ApiError e) {
                     // A fault of one file must not hold up the rest; a fault of the NAS or the account must.
@@ -192,7 +193,7 @@ final class Backup {
             try { byte[] b = new byte[65536]; while (i.read(b) > 0) { } return true; } finally { i.close(); }
         } catch (Exception e) { return false; }
     }
-    private static boolean send(final Context c, Syno s, String space, long id, String name, long size, long mtime, boolean video) throws IOException {
+    private static boolean send(final Context c, Syno s, String space, String to, long id, String name, long size, long mtime, boolean video) throws IOException {
         final long from = bytes, size0 = size; final Uri u = ContentUris.withAppendedId(Uri.parse("content://media/external/" + (video ? "video" : "images") + "/media"), id);
         // Without this Android removes the place where the picture was taken.
         final boolean geo = c.checkSelfPermission("android.permission.ACCESS_MEDIA_LOCATION") == 0;
@@ -204,10 +205,11 @@ final class Backup {
             return i;
         } };
         Syno.Progress pr = new Syno.Progress() { long was; public void at(long d) throws IOException { if (stop) throw new Syno.Halt(); Throttle.take(d - was, s.atHome()); was = d; bytes = from + Math.min(d, Math.max(0, size0)); } };
-        try { return s.backupPhoto(space, name, size, mtime, src, pr); }
+        try { return to != null ? s.backupFile(to, name, size, mtime, src, pr) : s.backupPhoto(space, name, size, mtime, src, pr); }
         catch (Syno.SizeError e) {
             final File t = Transfers.spool(c, src, pr);
-            try { return s.backupPhoto(space, name, t.length(), mtime, new Syno.Source() { public InputStream open() throws IOException { return new FileInputStream(t); } }, pr); }
+            Syno.Source whole = new Syno.Source() { public InputStream open() throws IOException { return new FileInputStream(t); } };
+            try { return to != null ? s.backupFile(to, name, t.length(), mtime, whole, pr) : s.backupPhoto(space, name, t.length(), mtime, whole, pr); }
             finally { t.delete(); }
         }
     }

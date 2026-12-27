@@ -27,7 +27,7 @@ final class Dlna {
     }
     static void show(String control, String url, String title, String mime) throws IOException {
         String cls = mime.startsWith("video") ? "videoItem" : mime.startsWith("audio") ? "audioItem.musicTrack" : "imageItem.photo";
-        String meta = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"1\" parentID=\"0\" restricted=\"1\"><dc:title>" + esc(title) + "</dc:title><upnp:class>object.item." + cls + "</upnp:class><res protocolInfo=\"http-get:*:" + mime + ":*\">" + esc(url) + "</res></item></DIDL-Lite>";
+        String meta = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"><item id=\"1\" parentID=\"0\" restricted=\"1\"><dc:title>" + esc(title) + "</dc:title><upnp:class>object.item." + cls + "</upnp:class><res protocolInfo=\"http-get:*:" + mime + ":" + Stream.dlna(mime) + "\">" + esc(url) + "</res></item></DIDL-Lite>";
         soap(control, "SetAVTransportURI", "<CurrentURI>" + esc(url) + "</CurrentURI><CurrentURIMetaData>" + esc(meta) + "</CurrentURIMetaData>");
         try { soap(control, "Play", "<Speed>1</Speed>"); } catch (IOException e) { if (!String.valueOf(e.getMessage()).startsWith("TV 70")) throw e; try { Thread.sleep(700); } catch (InterruptedException i) { throw new Syno.Halt(); } soap(control, "Play", "<Speed>1</Speed>"); } // 701, 705: still loading the address
     }
@@ -42,5 +42,9 @@ final class Dlna {
     static String esc(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"); }
     private static String text(InputStream i, int max) throws IOException { try { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[8192]; int n; while ((n = i.read(b)) > 0 && o.size() < max) o.write(b, 0, n); return new String(o.toByteArray(), "UTF-8"); } finally { i.close(); } }
     /** The address of this phone as the TV sees it. */
-    static InetAddress mine(String host) throws IOException { DatagramSocket s = new DatagramSocket(); try { s.connect(InetAddress.getByName(host), 1900); return s.getLocalAddress(); } finally { s.close(); } }
+    static InetAddress mine(String host) throws IOException {
+        InetAddress to = InetAddress.getByName(host); byte[] h = to.getAddress(); // with a VPN on, the way out is not the home network, so first a network that the TV itself is in
+        try { for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) if (n.isUp() && !n.isPointToPoint()) for (InterfaceAddress a : n.getInterfaceAddresses()) { byte[] m = a.getAddress().getAddress(); int p = a.getNetworkPrefixLength(); if (m.length != h.length || p < 8 || p > 30) continue; boolean same = true; for (int i = 0; i < p; i++) same &= ((m[i / 8] ^ h[i / 8]) >> 7 - i % 8 & 1) == 0; if (same && !a.getAddress().isLoopbackAddress()) return a.getAddress(); } } catch (SocketException e) { } catch (NullPointerException e) { }
+        DatagramSocket s = new DatagramSocket(); try { s.connect(InetAddress.getByName(host), 1900); return s.getLocalAddress(); } finally { s.close(); }
+    }
 }

@@ -13,7 +13,7 @@ final class Plus {
     static final Object NO = new Object();
     static Object call(Context c, Store store, Syno s, String m, JSONObject a) throws Exception {
         String nas = store.currentId();
-        if (m.equals("arc")) return s.arc(a.getString("path"), a.isNull("body") ? null : a.getString("body"));
+        if (m.equals("arc")) { JSONObject r = s.arc(a.getString("path"), a.isNull("body") ? null : a.getString("body")); if (a.getString("path").equals("getFanCurves.cgi")) { StatusWidget.prefs(c).edit().remove("nofan:" + nas).apply(); StatusWidget.fans(c, nas, Face.fans(r)); } else if (a.getString("path").equals("loaderUpdate.cgi?action=status")) Loader.seen(c, nas, s, r); return r; }
         if (m.equals("arcLook")) return look(c, a.getString("model"), a.optString("kind"), a.optBoolean("force"));
         if (m.equals("arcMark")) { SharedPreferences p = WatchJob.prefs(c); if (a.isNull("loader") && a.isNull("control")) p.edit().remove("arc:" + nas).apply(); else p.edit().putString("arc:" + nas, a.toString()).apply(); return null; }
         if (m.equals("arcSave")) { Transfers.T t = new Transfers.T(); t.kind = "down"; t.api = s; t.name = a.getString("name"); t.cgi = a.getString("path"); t.path = "ARC Control"; t.size = -1; Transfers.add(c, t); return null; }
@@ -44,10 +44,10 @@ final class Plus {
         if (m.equals("pairRun")) { Pairs.inApp(c, a.getString("id"), a.optBoolean("sure")); return null; }
         if (m.equals("pairStop")) { Pairs.stop = true; return null; }
         if (m.equals("phoneNew")) return Pics.recent(c, a.getInt("days"));
-        if (m.equals("tvs")) { JSONArray l = new JSONArray(); for (Dlna.Tv t : Dlna.find(4500, null)) l.put(new JSONObject().put("name", t.name).put("control", t.control).put("host", t.host)); return l; }
+        if (m.equals("tvs")) return tvs();
         if (m.equals("castShow")) return cast(c, s, a);
         if (m.equals("castPause")) { Dlna.pause(a.getString("control"), a.getBoolean("on")); return null; }
-        if (m.equals("castStop")) { Stream.unshare(); if (!a.isNull("control")) Dlna.stop(a.getString("control")); return null; }
+        if (m.equals("castStop")) { Stream.unshare(); boolean was = Cast.stop(); if (!was && !a.isNull("control")) Dlna.stop(a.getString("control")); return null; }
         if (m.equals("photoEdit")) return edit(c, s, a);
         return NO;
     }
@@ -62,7 +62,21 @@ final class Plus {
         if (o.has("phone")) { if (video) throw new IOException("NOTV"); File f = new File(new File(c.getCacheDir(), "thumbs"), "cast" + o.getLong("phone")); f.getParentFile().mkdirs(); Pics.copy(new ByteArrayInputStream(Pics.phone(c, o.getLong("phone"), false, 1920)), new FileOutputStream(f)); e.file = f; }
         else if (video) { e.ver = 2; if (o.has("space")) { e.name = o.getString("space") + ".Download"; e.ver = 1; e.params = Syno.photoParams(o.getLong("unit"), o.optString("key")); } else { e.name = "SYNO.FileStation.Download"; e.params = Syno.fileParams(o.getString("path")); } }
         else e.file = still(c, s, o.has("space") ? o.getString("space") : null, o.has("space") ? "xl" : "large", o.has("space") ? o.optString("key") : a.optString("time"), o.has("space") ? String.valueOf(o.getLong("unit")) : o.getString("path"));
-        e.mime = video ? OpenProvider.mime(name) : "image/jpeg"; if (video && !e.mime.startsWith("video")) e.mime = "video/mp4"; url = Stream.share(e, video ? Transfers.clean(name) : "photo.jpg", me, InetAddress.getByName(host)); TransferService.start(c); Dlna.show(a.getString("control"), url, name, e.mime); return new JSONObject().put("ok", true);
+        e.mime = video ? OpenProvider.mime(name) : "image/jpeg"; if (video && !e.mime.startsWith("video")) e.mime = "video/mp4"; url = Stream.share(e, video ? Transfers.clean(name) : "photo.jpg", me, InetAddress.getByName(host)); TransferService.start(c); tell(a.optString("control"), host, url, name, e); return new JSONObject().put("ok", true);
+    }
+    /** First as galleries do it, then the older way. A TV may agree to everything and show nothing, so what counts is whether it came for the file. */
+    private static void tell(String control, String host, String url, String name, Stream.Entry e) throws Exception {
+        IOException why = null; try { if (Cast.show(host, url, name, e.mime) && came(e, 6000)) return; } catch (IOException x) { why = x; if (control.isEmpty()) throw x; }
+        if (control.isEmpty()) throw new IOException("TVAWAY");
+        Dlna.show(control, url, name, e.mime); if (came(e, 6000)) return;
+        try { Dlna.stop(control); } catch (IOException x) { /* there was nothing to stop */ } Dlna.show(control, url, name, e.mime); if (!came(e, 6000)) throw why != null && "CASTFILE".equals(why.getMessage()) ? why : new IOException("TVAWAY");
+    }
+    private static boolean came(Stream.Entry e, int ms) throws InterruptedException { for (int i = 0; e.asked == 0 && i < ms; i += 100) Thread.sleep(100); return e.asked > 0; }
+    /** Both kinds of TVs, each once. */
+    private static JSONArray tvs() throws Exception {
+        Cast.anew(); final List<String[]> l = Collections.synchronizedList(new ArrayList<String[]>()); Thread t = new Thread() { public void run() { try { l.addAll(Cast.find(4000, null)); } catch (IOException e) { } } }; t.start();
+        Map<String, JSONObject> r = new LinkedHashMap<String, JSONObject>(); IOException bad = null; try { for (Dlna.Tv x : Dlna.find(4500, null)) r.put(x.host + (r.containsKey(x.host) ? x.control : ""), new JSONObject().put("name", x.name).put("control", x.control).put("host", x.host)); } catch (IOException e) { bad = e; }
+        t.join(3000); for (String[] x : new ArrayList<String[]>(l)) if (!r.containsKey(x[0])) r.put(x[0], new JSONObject().put("name", x[1]).put("host", x[0]).put("control", "")); if (r.isEmpty() && bad != null) throw bad; return new JSONArray(r.values());
     }
     /** The preview of the NAS or, when it has none, a picture made of the original. */
     static File still(Context c, Syno s, String space, String size, String key, String id) throws IOException {

@@ -1,0 +1,22 @@
+"""Page test of 8.16.5: choosing photos with one movement of the finger, without blinking."""
+src=open('test/run_new.py',encoding='utf-8').read(); exec(compile(src[:src.index('def go(pg')],'run_new.py','exec'))
+def go(pg,ck,W,T,B,D,back,ev,shot,errs):
+    login(pg); E=pg.evaluate; S=lambda n:pg.screenshot(path=f"/tmp/s/{n}.png"); cd=pg.context.new_cdp_session(pg); E("mem.set('skin','flow');mem.set('cols',4);F.cols=4;theme();tab('photos')"); W(2200)
+    P=lambda t,x=0,y=0:cd.send("Input.dispatchTouchEvent",{"type":"touch"+t,"touchPoints":[] if t=="End" else [{"x":x,"y":y}]}); n=lambda:E("F.sel?F.sel.size:0"); box=lambda i:E("i=>{const r=document.querySelector(`.tile[data-i='${i}']`).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}",i)
+    E("window.imgs=0;new MutationObserver(l=>l.forEach(m=>m.addedNodes.forEach(e=>{if(e.querySelectorAll)imgs+=[...e.querySelectorAll('img')].filter(i=>!i.complete).length}))).observe(document.body,{childList:true,subtree:true})"); req=st.get("ph",0); at=lambda:[(round(a),round(b)) for a,b in (box(1),box(6))]
+    was=at(); x,y=box(1); P("Start",x,y); W(520); ck(n()==1 and at()==was,f"a long press begins, nothing moves under the finger {was} {at()}"); S("sw1"); X,Y=box(7)
+    for i in range(1,11): P("Move",x+(X-x)*i/10,y+(Y-y)*i/10); W(16)
+    W(80); ck(n()==7 and pg.locator(".top h1").inner_text()=="Выбрано: 7","the finger takes all up to where it is"); S("sw2"); a,b=box(3)
+    for i in range(1,8): P("Move",X+(a-X)*i/7,Y+(b-Y)*i/7); W(16)
+    W(80); ck(n()==3,f"going back lets go again {n()}"); P("End"); W(300); ck(n()==3 and E("layers.length")==0,"the finger is off, the choice stays"); x,y=box(9); P("Start",x,y); W(60); P("End"); W(300); ck(n()==4,"a tap adds one"); P("Start",x,y); W(60); P("End"); W(300); ck(n()==3 and E("imgs")==0 and st.get("ph",0)==req,f"no picture is loaded again: {E('imgs')}, {st.get('ph',0)-req}")
+    h=E("document.querySelector('#list').clientHeight"); top=E("document.querySelector('#list').scrollTop"); x,y=box(5); r=pg.locator("#list").bounding_box(); P("Start",x,y); W(420)
+    for i in range(1,11): P("Move",x,y+(r["y"]+r["height"]-90-y)*i/10); W(16)
+    W(1200); ck(E("document.querySelector('#list').scrollTop")>top+200 and n()>30,f"by the edge the list goes on by itself: {n()}"); S("sw3"); P("End"); k=n(); W(300); s=E("document.querySelector('#list').scrollTop"); W(300); ck(E("document.querySelector('#list').scrollTop")==s and n()==k,"and stops with the finger")
+    i=E("+[...document.querySelectorAll('.tile.sel')].find(e=>{const y=e.getBoundingClientRect().y;return y>250&&y<450}).dataset.i"); x,y=box(i); P("Start",x,y); W(420); X,Y=box(i+2)
+    for j in range(1,6): P("Move",x+(X-x)*j/5,y+(Y-y)*j/5); W(16)
+    W(80); P("End"); ck(n()==k-3,f"beginning on a chosen one takes the marks off: {k} {n()}"); imgs0=E("imgs=0"); s=E("document.querySelector('#list').scrollTop"); pg.locator('[aria-label="Снять выделение"]').click(); W(500); ck(n()==0 and pg.locator(".tick").count()==0 and pg.locator(".chips").count()==1 and pg.locator(".dock .caps button").count()>=4 and abs(E("document.querySelector('#list').scrollTop")-s)<3 and E("imgs")==0,"all off, the page as before, at the same place")
+    x,y=box(E("+[...document.querySelectorAll('.tile')].find(e=>e.getBoundingClientRect().y>250).dataset.i")); t0=E("document.querySelector('#list').scrollTop"); P("Start",x,y+150); W(20)
+    for j in range(1,11): P("Move",x,y+150-j*20); W(12)
+    P("End"); W(400); ck(E("document.querySelector('#list').scrollTop")>t0+60 and n()==0,"an ordinary swipe scrolls"); E("document.querySelector('#list').scrollTop=0"); W(300); x,y=box(0); P("Start",x,y); W(520); [ (P("Move",x,y+j*20),W(12)) for j in range(1,9) ]; ck(pg.locator(".pull").count()==0 and n()>=1,"at the top a long press and a pull down is choosing, not refreshing"); P("End"); W(200); E("F.sel=null;draw()")
+    E("tab('files');go('/Фото')"); W(900); E("window.old=[...document.querySelectorAll('.gl img')].filter(i=>i.complete&&i.naturalWidth);imgs=0;S.sel=new Set([S.items.find(f=>!f.dir).path]);draw()"); W(200); r=E("[old.length,old.filter(i=>i.isConnected).length]"); ck(r[0]>0 and r[0]==r[1],f"files: the pictures stay when one is marked {r}"); ck(not errs,f"no script errors {errs[:2]}")
+main(go)

@@ -47,6 +47,8 @@ public class WatchJob extends JobService {
                 JSONObject st = s.call("SYNO.Storage.CGI.Storage", 1, "load_info", new HashMap<String, String>()); StatusWidget.report(c, id, st); now = Health.of(st, 55);
                 final boolean say = p.getBoolean("on", false) && p.getBoolean("copies", true); if (say || StatusWidget.any(c)) try { if (s.has("SYNO.Backup.Task")) { Map<String, String> q = new HashMap<String, String>(); q.put("additional", "[\"last_bkp_time\",\"next_bkp_time\",\"last_bkp_result\",\"is_modified\",\"last_bkp_progress\"]"); long t = System.currentTimeMillis(); t += TimeZone.getDefault().getOffset(t); JSONObject r = s.call("SYNO.Backup.Task", 1, "list", q); StatusWidget.copies(c, id, Copies.line(r, t)); if (say) now.putAll(Copies.of(r, t)); } }
                     catch (IOException e) { if (say) for (String b : before) if (b.startsWith("copy:")) now.put(b, b); } // not known this time: keep what was said, so that it is not said twice
+                if (StatusWidget.any(c)) { StatusWidget.fans(c, id, s); StatusWidget.ups(c, id, s); }
+                Loader.late(c, id, s);
                 if (p.getBoolean("on", false)) more(c, p, s, o, id, before, now);
                 p.edit().remove("miss:" + id).apply(); StatusWidget.draw(c);
             } catch (Exception e) {

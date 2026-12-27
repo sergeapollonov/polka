@@ -9,7 +9,8 @@ import android.os.*;
 /** Progress outside the app: one notification with a bar and a Stop button, and the widget. From Android 16 on the system may also show it as a chip in the status bar. */
 final class Status {
     private static final Handler h = new Handler(Looper.getMainLooper()); static volatile boolean on; private static Tally tally = new Tally(); private static int beat; private static Tally.In was;
-    static volatile boolean front, stopped; static volatile Tally.Out last;
+    /** hidden: the person has swiped the progress away, so it stays away until the next run. */
+    static volatile boolean front, stopped, hidden; static String tv() { return Stream.shared() ? "Показ на телевизоре" : "Видео открыто в другом плеере"; } static volatile Tally.Out last;
 
     static boolean busy() { return Transfers.active() > 0 || Backup.running.get() || Offline.running.get() || Free.running.get() || Pairs.running.get(); }
     static Tally.In now() {
@@ -17,29 +18,30 @@ final class Status {
         if (i.backup) { i.photo = Backup.done; i.photoAll = Backup.total; i.photoBad = Backup.badNow; i.done += Backup.bytes; i.size += Backup.size; if (i.name.length() == 0) i.name = Backup.current; }
         i.other = Pairs.running.get() ? "Синхронизация папок" : Offline.running.get() ? "Обновляем папки на телефоне" : Free.running.get() ? "Сверяем фото с NAS" : ""; return i;
     }
-    static void kick(Context c) { final Context a = c.getApplicationContext(); h.post(new Runnable() { public void run() { if (on) return; on = true; stopped = false; tally = new Tally(); was = null; beat = 0; h.post(tick(a)); } }); }
+    static void kick(Context c) { final Context a = c.getApplicationContext(); h.post(new Runnable() { public void run() { if (on) return; on = true; stopped = hidden = false; tally = new Tally(); was = null; beat = 0; h.post(tick(a)); } }); }
     private static Runnable tick(final Context c) { return new Runnable() { int idle; public void run() {
         NotificationManager m = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (!busy()) { if (idle++ < 3) { if (idle == 2 && was != null && Transfers.held() == 0) { Tally.Out d = Tally.done(ended(), stopped); if (d != null) { last = d; m.notify(1, face(c, d, null).build()); } } h.postDelayed(this, 700); return; } // the next stage may be about to begin
-            on = false; last = null; if (!Stream.shared() && !Stream.watched()) m.cancel(1); int held = Transfers.held(); if (held > 0 && !front) { m.notify(5, TransferService.builder(c, "done", "Итог передачи", 2).setSmallIcon(R.drawable.ic_note).setContentTitle("Передачи на паузе").setContentText("Ждут: " + Tally.files(held)).setContentIntent(open(c)).addAction(button(c, "Продолжить", "resume", 8)).build()); StatusWidget.draw(c); return; }
+        if (!busy()) { if (idle++ < 3) { if (idle == 2 && was != null && Transfers.held() == 0) { Tally.Out d = Tally.done(ended(), stopped); if (d != null && !hidden) { last = d; m.notify(1, face(c, d, null).build()); } } h.postDelayed(this, 700); return; } // the next stage may be about to begin
+            on = false; last = null; if (!Stream.shared() && !Stream.watched() && !Loader.on) m.cancel(1); int held = Transfers.held(); if (held > 0 && !front) { m.notify(5, TransferService.builder(c, "done", "Итог передачи", 2).setSmallIcon(R.drawable.ic_note).setContentTitle("Передачи на паузе").setContentText("Ждут: " + Tally.files(held)).setContentIntent(open(c)).addAction(button(c, "Продолжить", "resume", 8)).build()); StatusWidget.draw(c); return; }
             Tally.In fin = was == null ? null : ended(); boolean plain = fin != null && fin.photo > 0 && !Backup.hand && fin.upAll + fin.downAll == 0 && fin.photoBad == 0; // a word after every picture taken would be a nuisance
             String[] e = fin == null || plain ? null : Tally.end(fin, stopped); if (e != null && !front) m.notify(5, TransferService.builder(c, "done", "Итог передачи", 2).setSmallIcon(R.drawable.ic_note).setContentTitle(e[0]).setContentText(e[1]).setAutoCancel(true).setContentIntent(open(c)).build()); StatusWidget.draw(c); return; }
-        idle = 0; was = now(); last = tally.say(was, SystemClock.elapsedRealtime()); if (beat == 0) m.cancel(5); m.notify(1, note(c)); if (beat++ % 2 == 0) StatusWidget.draw(c); h.postDelayed(this, 1000);
+        idle = 0; was = now(); last = tally.say(was, SystemClock.elapsedRealtime()); if (beat == 0) m.cancel(5); if (!hidden) m.notify(1, note(c)); if (beat++ % 2 == 0) StatusWidget.draw(c); h.postDelayed(this, 1000);
     } }; }
     /** The last look came a moment before the end, so the final numbers are taken from the lists themselves. */
     private static Tally.In ended() { Tally.In i = Transfers.batch(); if (was.backup) { i.photo = Backup.sentNow; i.photoBad = Backup.badNow; } return i; }
     private static PendingIntent open(Context c) { return PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).putExtra("tab", "transfers"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE); }
     static Notification note(Context c) {
+        if (Loader.on && !busy()) return Loader.note(c);
         boolean tv = !busy() && (Stream.shared() || Stream.watched()); Tally.Out o = last != null && busy() ? last : tally.say(now(), SystemClock.elapsedRealtime());
-        if (tv) return TransferService.builder(c).setSmallIcon(R.drawable.ic_note).setContentTitle(Stream.shared() ? "Показ на телевизоре" : "Видео открыто в другом плеере").setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open(c)).setCategory(Notification.CATEGORY_PROGRESS).build();
+        if (tv) return TransferService.builder(c).setSmallIcon(R.drawable.ic_note).setContentTitle(tv()).setContentText("Polka передаёт видео с NAS").addAction(button(c, "Завершить", "close", 9)).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open(c)).setCategory(Notification.CATEGORY_PROGRESS).build();
         Notification.Builder b = face(c, o, Backup.running.get() && Transfers.active() == 0 ? Backup.art : null); if (o.end) return b.build();
         if (Transfers.active() > 0) b.addAction(button(c, "Пауза", "pause", 7)); b.addAction(new Notification.Action.Builder(null, "Остановить", PendingIntent.getBroadcast(c, 6, new Intent(c, Stop.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
         if (!TransferService.up) try { Notification.Builder.class.getMethod("setTimeoutAfter", long.class).invoke(b, 30000L); } catch (Exception e) { } // a run without the service: if the system ends it, the note goes too
         return b.build();
     }
     /** The look of it. From Android 16 on the bar has the phone at one end, the NAS at the other and an arrow between them, and the system may put it by the camera or the clock. */
-    private static Notification.Builder face(Context c, Tally.Out o, Bitmap art) {
-        int color = o.end ? 0xFF2E9E6B : 0xFF2F6BFF; Notification.Builder b = TransferService.builder(c).setSmallIcon(o.end ? R.drawable.ic_ok : o.down ? R.drawable.ic_down : R.drawable.ic_up).setColor(color).setContentTitle(o.title).setContentText(o.text).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open(c)).setCategory(Notification.CATEGORY_PROGRESS).setProgress(100, Math.max(0, o.pc), o.pc < 0);
+    static Notification.Builder face(Context c, Tally.Out o, Bitmap art) {
+        int color = o.end ? 0xFF2E9E6B : 0xFF2F6BFF; Notification.Builder b = TransferService.builder(c).setSmallIcon(o.end ? R.drawable.ic_ok : o.down ? R.drawable.ic_down : R.drawable.ic_up).setColor(color).setContentTitle(o.title).setContentText(o.text).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setContentIntent(open(c)).setCategory(Notification.CATEGORY_PROGRESS).setProgress(100, Math.max(0, o.pc), o.pc < 0).setDeleteIntent(PendingIntent.getBroadcast(c, 10, new Intent(c, Stop.class).setAction("hide"), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         if (art != null) b.setLargeIcon(art); b.getExtras().putBoolean("android.requestPromotedOngoing", true);
         try { Notification.Builder.class.getMethod("setForegroundServiceBehavior", int.class).invoke(b, 1); } catch (Exception e) { /* before Android 12 */ }
         try { // Android 16
@@ -57,7 +59,7 @@ final class Status {
     } }; h.postDelayed(show, 1500); }
     private static Runnable show = new Runnable() { public void run() { } };
     static void stop() { stopped = true; Transfers.cancel(-1); Backup.halt(); Offline.stop = Free.stop = Pairs.stop = true; }
-    public static final class Stop extends BroadcastReceiver { @Override public void onReceive(Context c, Intent i) { String a = String.valueOf(i.getAction()); if (a.equals("pause")) Transfers.pause(-1); else if (a.equals("resume")) { Transfers.load(c); ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(5); Transfers.resume(c, -1); } else stop(); } }
+    public static final class Stop extends BroadcastReceiver { @Override public void onReceive(Context c, Intent i) { String a = String.valueOf(i.getAction()); if (a.equals("hide")) hidden = true; else if (a.equals("hideLoader")) Loader.hidden = true; else if (a.equals("close")) { Stream.seen = 0; Stream.unshare(); } else if (a.equals("pause")) Transfers.pause(-1); else if (a.equals("resume")) { Transfers.load(c); ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(5); Transfers.resume(c, -1); } else stop(); } }
     private static Notification.Action button(Context c, String t, String a, int code) { return new Notification.Action.Builder(null, t, PendingIntent.getBroadcast(c, code, new Intent(c, Stop.class).setAction(a), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build(); }
 
     /** Whether the system lets Polka into the status bar: 1 yes, 0 no, -1 this Android cannot do it. */

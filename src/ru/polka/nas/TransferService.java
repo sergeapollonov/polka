@@ -9,7 +9,7 @@ public class TransferService extends Service {
     private final Handler h = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock lock;
     private boolean ticking;
-    private int last; static volatile boolean up;
+    private int last; private String told; static volatile boolean up;
 
     static void start(Context c) {
         Status.kick(c);
@@ -28,13 +28,14 @@ public class TransferService extends Service {
     }
     private Notification note() { return Status.note(this); }
     private final Runnable tick = new Runnable() { public void run() {
-        if (!Status.busy() && !Status.on && !Stream.shared() && !Stream.watched()) { ticking = false; stopForeground(true); stopSelfResult(last); return; } // by id: a start that is already on its way must win
-        if (!Status.busy() && !Status.on) ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(1, note()); // the rest is drawn by Status
+        if (!Status.busy() && !Status.on && !Stream.shared() && !Stream.watched() && !Loader.on) { ticking = false; stopForeground(true); stopSelfResult(last); return; } // by id: a start that is already on its way must win
+        // only when it has something new to say: put up again every second, it would come back after being swiped away. The rest is drawn by Status
+        String now = Status.busy() || Status.on ? null : Loader.on ? Loader.told() : Status.tv(); if (now != null && !now.equals(told) && !(Loader.on && Loader.hidden)) ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(1, note()); told = now;
         h.postDelayed(this, 1000);
     } };
     @Override public int onStartCommand(Intent i, int f, int id) {
         last = id;
-        up = true; startForeground(1, note());
+        up = true; startForeground(1, note()); told = null;
         if (lock == null) {
             lock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "polka:transfer");
             lock.acquire(6 * 3600 * 1000L);

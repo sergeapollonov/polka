@@ -339,8 +339,8 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 if (m.equals("peek")) { final String u; final Stream.Entry it = e; synchronized (this) { int no = a.getInt("id"); if (no < peekNo) throw new IOException("OLD"); peekNo = no; u = Stream.peek(e, Transfers.clean(o.getString("name"))); } final int n = a.getInt("id"), from = a.optInt("at"); final boolean film = a.optBoolean("film"), phone = a.optBoolean("phone"), soft = a.optBoolean("soft");
                     runOnUiThread(new Runnable() { public void run() { if (isDestroyed() || n != peekNo) return; if (phone) peek.open(n, it, film, from, soft); else peek.close(); } }); return u; }
                 final long at = a.optLong("at");
-                final String url = Stream.add(e, Transfers.clean(o.getString("name"))), title = o.getString("name");
-                if (a.optBoolean("vlc") && vlc()) { runOnUiThread(new Runnable() { public void run() { Stream.seen = System.currentTimeMillis(); TransferService.start(MainActivity.this); try { startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*").setPackage(VLC).putExtra("title", title).putExtra("position", at)); } catch (ActivityNotFoundException x) { startActivity(new Intent(MainActivity.this, PlayerActivity.class).putExtra("url", url)); } } }); return null; }
+                e.away = a.optBoolean("vlc") && vlc(); final String url = Stream.add(e, Transfers.clean(o.getString("name"))), title = o.getString("name");
+                if (e.away) { runOnUiThread(new Runnable() { public void run() { Stream.seen = System.currentTimeMillis(); TransferService.start(MainActivity.this); try { startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(url), "video/*").setPackage(VLC).putExtra("title", title).putExtra("position", at)); } catch (ActivityNotFoundException x) { Stream.seen = 0; startActivity(new Intent(MainActivity.this, PlayerActivity.class).putExtra("url", url)); } } }); return null; }
                 final Intent i = new Intent(this, PlayerActivity.class).putExtra("url", url).putExtra("at", (int) at);
                 runOnUiThread(new Runnable() { public void run() { startActivity(i); } });
                 return null;
@@ -357,7 +357,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 runOnUiThread(new Runnable() { public void run() { requestPermissions(p, 8); } });
                 return null;
             }
-            case "buzz": runOnUiThread(new Runnable() { public void run() { web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); } }); return null;
+            case "buzz": { final int k = !a.optString("k").equals("tick") ? HapticFeedbackConstants.LONG_PRESS : Build.VERSION.SDK_INT >= 34 ? 23 /* GESTURE_THRESHOLD_ACTIVATE */ : 6 /* CONTEXT_CLICK */; runOnUiThread(new Runnable() { public void run() { web.performHapticFeedback(k); } }); return null; }
             case "ping": { // while the page has no connection it asks every few seconds
                 Syno s = need(); List<HttpURLConnection> old = s.underWay(); if (!s.alive()) return false; sure(s); tell(s);
                 if (a.optBoolean("down")) { s.drop(old); Transfers.revive(getApplicationContext()); } return true;
@@ -368,7 +368,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 for (Iterator<String> i = q.keys(); i.hasNext(); ) { String k = i.next(); p.put(k, q.getString(k)); }
                 Syno s = need(); JSONObject r; try { r = a.optBoolean("secret") ? s.callSafe(a.getString("api"), a.getInt("version"), a.getString("method"), p) : s.call(a.getString("api"), a.getInt("version"), a.getString("method"), p); } finally { tell(s); }
                 if (s.due() && looking.compareAndSet(false, true)) pool.execute(new Runnable() { public void run() { try { route(); } finally { looking.set(false); } } });
-                if (a.getString("api").equals("SYNO.Storage.CGI.Storage")) StatusWidget.report(this, store.currentId(), r);
+                if (a.getString("api").equals("SYNO.Storage.CGI.Storage")) StatusWidget.report(this, store.currentId(), r); else if (a.getString("api").startsWith("SYNO.Core.ExternalDevice.")) StatusWidget.heard(this, store.currentId(), a.getString("api"), r);
                 return r;
             }
             case "text": { // DSM answers some long jobs with their output instead of JSON
@@ -460,7 +460,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 return null;
             }
         }
-        if (m.startsWith("pair") && !m.equals("pairs") || m.equals("arcSave")) askNotes();
+        if (m.startsWith("pair") && !m.equals("pairs") || m.equals("arcSave") || m.equals("arc") && a.optString("path").matches("loaderUpdate\\.cgi\\?action=(update|rebuild|both).*")) askNotes();
         Object r = Plus.call(getApplicationContext(), store, m.startsWith("pair") && !m.equals("pairAdd") || m.equals("arcLook") || m.equals("shade") || m.equals("past") || m.equals("tvs") || m.equals("castStop") ? null : need(), m, a); if (r != Plus.NO) return r;
         throw new IllegalArgumentException(m);
     }
@@ -552,13 +552,13 @@ public class MainActivity extends Activity implements Transfers.Listener {
         } });
     }
     @Override protected void onStart() {
-        super.onStart(); Status.front = true; Backup.schedule(this); Watcher.keep(this); Backup.auto(getApplicationContext()); secure();
+        super.onStart(); Status.front = true; Stream.back(); MusicService.look(); Backup.schedule(this); Watcher.keep(this); Backup.auto(getApplicationContext()); secure();
         if (!app().getBoolean("lock", false) || asking || (unlocked && SystemClock.elapsedRealtime() - leftAt < 60000)) return;
         unlocked = false; web.setVisibility(View.INVISIBLE); peek.cover(true); askNow = true; if (cover != null) return;
         android.widget.Button b = new android.widget.Button(this); b.setText("Открыть Polka"); b.setAllCaps(false); b.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { unlock(); } });
         cover = b; root.addView(b, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
     }
-    @Override protected void onStop() { super.onStop(); peek.pause(); Status.front = false; if (unlocked) leftAt = SystemClock.elapsedRealtime(); }
+    @Override protected void onStop() { super.onStop(); peek.pause(); Status.front = false; MusicService.look(); if (unlocked) leftAt = SystemClock.elapsedRealtime(); }
 
     // ---- choosing files on the phone
 

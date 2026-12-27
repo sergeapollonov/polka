@@ -315,6 +315,7 @@ def settings(s,q,n,m):
         PX.clear(); return s.ok()
     s.er(103)
 def extra(s,q,a,m):
+    if a=="SYNO.Core.ExternalDevice.Storage.USB" and "usb" in PLUG: PLUG["n"]=PLUG.get("n",0)+1; assert json.loads(q["additional"])==["all"]; return s.ok({"devices":PLUG["usb"]})
     if a in X4: return extras(s,q,a[5:],m)
     if a in["SYNO."+n for n in CONF] or a in EXTRA[EXTRA.index("SYNO.Core.Share"):] and a not in X4 and 'MD5' not in a: return settings(s,q,a[5:],m)
     J=lambda k:json.loads(q[k]); n=a[5:]
@@ -350,6 +351,7 @@ def extra(s,q,a,m):
         if n=="Thumbnail":
             assert J("type")=="unit" and J("cache_key"); J("size"); q2=dict(q,path=json.dumps(q["id"]*3)); q2.update(api="SYNO.FileStation.Thumb",method="get"); return s.go(q2)
     if NON_ADMIN[0]: return s.er(105)
+    if n=="Core.ExternalDevice.UPS" and PLUG.get("ups"): return s.ok(dict(PLUG["ups"],snmp_community="SECRET"))
     if n=="Core.System":
         if m=="info": return s.ok(dict(model="SA6400",firmware_ver=FWV[0],up_time="1132:14:09",cpu_vendor="Intel",cpu_family="Core i3",cpu_series="8100",ram_size=32768,sys_temp=46,serial="TEST-0001",time="2026-12-21 23:50:00"))
         DOWN.append((m,q.get("local"))); return s.ok()
@@ -485,7 +487,8 @@ places()
 
 # ---- 6.0: images, projects, sign-ins, folders of Photos
 IMGS=[dict(id="sha:old",repository="jellyfin/jellyfin",tags=["latest"],upgradable=True,size=9e8),dict(id="sha:pg",repository="postgres",tags=["16"],upgradable=False,size=4e8)]; PULL={"n":0}; DK=[]
-X6=["SYNO.Docker.Image","SYNO.Docker.Project","SYNO.Foto.Browse.Folder","SYNO.FotoTeam.Browse.Folder"]
+PLUG={}
+EXTRA+=["SYNO.Core.ExternalDevice.Storage.USB"]; X6=["SYNO.Docker.Image","SYNO.Docker.Project","SYNO.Foto.Browse.Folder","SYNO.FotoTeam.Browse.Folder"]
 EXTRA+=X6
 VM=[dict(guest_id="g1",guest_name="Windows 11",status="running",vcpu_num=4,vram_size=8192,autorun=1,description="Для банка"),dict(guest_id="g2",guest_name="Debian",status="shutdown",vcpu_num=2,vram_size=2048,autorun=0,description="")]
 X7=["SYNO.Virtualization.API.Guest","SYNO.Virtualization.API.Guest.Action"]; EXTRA+=X7; old7=extra; VMON=[True]

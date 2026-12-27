@@ -23,7 +23,7 @@ const notesNow = () => { let l = Q.found || (Q.nb === 'trash' ? Q.trash : Q.list
 function drawNotes() {
   if (Q.for !== S.cur || Date.now() - Q.at > 60000) queueMicrotask(notesLoad);
   const l = Q.for === S.cur ? notesNow() : [], net = NETERR.includes(Q.err); let last = '';
-  const bin = Q.nb === 'trash' && !Q.found, pick = n => { if (!Q.sel) { if (wide()) closeAll(); Q.sel = new Set(); if (navigator.vibrate) navigator.vibrate(12); } Q.sel.has(n.id) ? Q.sel.delete(n.id) : Q.sel.add(n.id); if (!Q.sel.size) Q.sel = null; draw(); };
+  const bin = Q.nb === 'trash' && !Q.found, pick = n => { if (!Q.sel) { if (wide()) closeAll(); Q.sel = new Set(); buzz(); } Q.sel.has(n.id) ? Q.sel.delete(n.id) : Q.sel.add(n.id); if (!Q.sel.size) Q.sel = null; draw(); };
   const top = Q.sel ? h('div', { className: 'top in' }, ib('x', 'Снять выделение', () => { Q.sel = null; draw(); }), h('h1', null, 'Выбрано: ' + Q.sel.size), ib('check', 'Выбрать все', () => { Q.sel = new Set(l.map(n => n.id)); draw(); }))
     : Q.found ? h('div', { className: 'top in' }, ib('back', 'Закрыть поиск', () => { Q.found = null; draw(); }), h('h1', null, '«' + Q.q + '»'))
     : h('div', { className: 'top' }, h('h1', null, h('button', { className: 'pickh', on: { click: booksSheet } }, Q.nb === 'trash' ? 'Корзина' : nbName(Q.nb) || 'Все заметки', ic('chev'))), ib('search', 'Поиск', finder), ib('pen', 'Новая заметка', () => newNote()));

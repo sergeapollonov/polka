@@ -21,7 +21,7 @@ BK=dict(team=False,always=False,exempt=False,on=False,nas="",wifi=True,charge=Fa
 NAS=[]; CUR=[""]; OFF=[False]; PINGS=[]; HM=["refused"]
 def state(): return {"list":[dict(n) for n in NAS],"current":CUR[0]}
 def push(pg):
-    u=st.get("mus"); v=None if not u else dict(title=u["l"][u["i"]]["name"].rsplit(".",1)[0],artist="",path=u["l"][u["i"]]["path"],n=len(u["l"]),i=u["i"],pos=u.get("pos",0),dur=215000,time=int(time.time()*1000),on=u.get("on",True),ready=True,shuffle=False,repeat=u.get("rep",False),art=0); st["mev"]=v
+    u=st.get("mus"); v=None if not u else dict(title=u["l"][u["i"]]["name"].rsplit(".",1)[0],artist="",path=u["l"][u["i"]]["path"],n=len(u["l"]),i=u["i"],pos=u.get("pos",0),dur=215000,time=int(time.time()*1000),on=u.get("on",True),ready=True,shuffle=u.get("mix",False),repeat=u.get("rep",False),art=0); st["mev"]=v
 def handle(page,m,a):
     st["calls"].append((m,a))
     if m=="limit": return {"kb":0,"away":True}
@@ -95,6 +95,11 @@ def handle(page,m,a):
         elif c in("next","prev","at"): u["i"]=a["v"] if c=="at" else u["i"]+(1 if c=="next" else -1); u["pos"]=0
         elif c=="seek": u["pos"]=a["v"]
         elif c=="repeat": u["rep"]=bool(a["v"])
+        elif c=="shuffle":
+            now=u["l"][u["i"]]
+            if a["v"]: u["plain"]=list(u["l"]); u["l"]=[now]+[x for x in reversed(u["l"]) if x is not now]
+            else: u["l"]=u["plain"]
+            u["i"]=u["l"].index(now); u["mix"]=bool(a["v"])
         push(page); return None
     if m=="quick":
         if st.get("quick"): raise Exception(st["quick"])
@@ -108,7 +113,7 @@ def handle(page,m,a):
     if m=="scan": return ["https://192.168.1.10:5001","http://192.168.1.31:5000"]
     if m=="backupGet": return BK
     if m=="battery": BK["exempt"]=True; return None
-    if m=="backup": BK.update({k:a[k] for k in("on","wifi","charge","src","dirs","always","team")},nas=CUR[0]); st["fill"]=a.get("fill"); st["late"]=a.get("late"); return BK
+    if m=="backup": BK.update({k:a[k] for k in("on","wifi","charge","src","dirs","always","team","dest","lay") if k in a},nas=CUR[0]); st["fill"]=a.get("fill"); st["late"]=a.get("late"); return BK
     if m=="backupDirs": return [dict(path="DCIM/Camera/",n=2410,bytes=18e9,id=1,video=False),dict(path="Pictures/Screenshots/",n=312,bytes=4e8,id=2,video=False),dict(path="Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/",n=1204,bytes=6e8,id=3,video=False),dict(path="Movies/Полёт '26/",n=9,bytes=3e9,id=4,video=True)]
     if m=="set":
         if st.get("noset"): raise Exception("timeout")
@@ -241,12 +246,12 @@ def main():
     pg.evaluate("F.grid.root.scrollTop=9e9"); W(900); ck(pg.locator('.tile[aria-label="IMG_70001.jpg"],.tile[aria-label="IMG_70001.mp4"]').count()==1,"last photo reachable"); pg.evaluate("F.grid.root.scrollTop=0"); W(300)
     pg.evaluate("F.grid.cols(6)"); W(500); shot("12months"); pg.evaluate("F.grid.cols(3)"); W(400)
     pg.locator(".tile").first.click(); W(600); shot("13view"); b1=pg.locator(".view .pic").bounding_box(); pg.mouse.move(300,450); pg.mouse.down(); pg.mouse.move(120,450,steps=4); pg.mouse.up(); W(500); ck(pg.locator(".view h1").inner_text()=="IMG_89999.jpg","swipe to the next photo")
-    pg.locator(".view .acts button",has_text="Сведения").click(); T("OnePlus 13").wait_for(); shot("14info"); back(); pg.locator(".view .acts button",has_text="Скачать").click(); W(100); ck(st["calls"][-1][0]=="download" and st["calls"][-1][1]["items"][0]["space"]=="SYNO.Foto" and st["calls"][-1][1]["items"][0]["key"]=="89999_1","photo download request"); back(); ck(pg.locator(".view").count()==0,"back closes the viewer")
+    pg.locator(".view .acts button",has_text="Сведения").click(); T("OnePlus 13").wait_for(); shot("14info"); ck(T("/home/Photos/Camera").is_visible() and pg.locator(".sh .opt",has_text="Показать в папке").count()==1,"where the picture lies"); back(); pg.locator(".view .acts button",has_text="Скачать").click(); W(100); ck(st["calls"][-1][0]=="download" and st["calls"][-1][1]["items"][0]["space"]=="SYNO.Foto" and st["calls"][-1][1]["items"][0]["key"]=="89999_1","photo download request"); back(); ck(pg.locator(".view").count()==0,"back closes the viewer")
     t=pg.locator('.tile[aria-label="IMG_89995.mp4"]'); t.click(); W(300); B("Смотреть видео").click(); W(100); ck(st["calls"][-1][0]=="play","video plays without download"); back()
     bb=pg.locator(".tile").nth(1).bounding_box(); pg.mouse.move(bb["x"]+40,bb["y"]+40); pg.mouse.down(); W(520); pg.mouse.up(); W(100); pg.locator(".tile").nth(3).click(); W(200); shot("15psel"); ck(T("Выбрано: 2").is_visible(),"photos selected"); pg.locator(".caps button",has_text="Удалить").click(); pg.locator(".sh .btn.del").click(); W(900); ck(len(M.PHOTOS)==19998,"photos deleted after a question"); ck(pg.locator('.tile[aria-label="IMG_89999.jpg"]').count()==0,"feed refreshed")
     B("Альбомы").click(); T("Мотосезон").wait_for(); W(500); shot("16albums"); T("Мотосезон").click(); pg.locator(".tile img.ok").first.wait_for(); shot("17album"); back(); B("Люди").click(); T("Папа").wait_for(); W(400); shot("18people"); B("Лента").click(); W(400)
     B("Поиск").click(); pg.locator(".find").fill("море"); pg.keyboard.press("Enter"); pg.locator(".tile img.ok").first.wait_for(); ck(True,"photo search"); back()
-    pg.evaluate("backupSheet()"); W(200); shot("19backup"); B("Включить").click(); W(200); ck(BK["on"] and BK["nas"]==CUR[0],"backup on"); BK.update(running=True,total=340,done=12,sent=12,name="IMG_2050.jpg"); ev("backup",BK); W(100); shot("20backup"); ck(T("Загружаем 13 из 340").is_visible(),"backup progress"); back(); W(300); ck(pg.locator(".bk").is_visible(),"progress strip in the feed"); BK.update(running=False); ev("backup",BK)
+    pg.evaluate("backupSheet()"); W(200); shot("19backup"); B("Своя папка").click(); pg.locator(".sh .opt",has_text="Документы").first.click(); W(300); B("Складывать сюда").click(); W(300); shot("19own"); ck("/Документы/DCIM/Camera/IMG_1.jpg" in pg.locator(".sh").inner_text(),"backup: own folder"); B("По месяцам").click(); B("Включить").click(); W(200); ck(BK["dest"]=="/Документы" and BK["lay"]=="date","backup: own folder is remembered"); B("В мои фото").click(); W(200); ck(BK["dest"]=="","backup: back to Photos"); ck(BK["on"] and BK["nas"]==CUR[0],"backup on"); BK.update(running=True,total=340,done=12,sent=12,name="IMG_2050.jpg"); ev("backup",BK); W(100); shot("20backup"); ck(T("Загружаем 13 из 340").is_visible(),"backup progress"); back(); W(300); ck(pg.locator(".bk").is_visible(),"progress strip in the feed"); BK.update(running=False); ev("backup",BK)
     B("Загрузить",exact=True).click(); W(100); ck(st["calls"][-1]==("pick",{"kind":"photos"}),"gallery opens from Photos"); ev("picked",PH); W(300); ck(T("Synology Photos").is_visible() and pg.locator(".row").count()==3,"only media goes to Photos"); shot("21upphoto"); pg.locator(".foot .btn").click(); W(200); it=[c for c in st["calls"] if c[0]=="upload"][-1][1]["items"]; ck(all(i["space"]=="SYNO.Foto" and i["dup"]=="rename" for i in it) and len(it)==3,"upload to Photos")
     # files
     D("Файлы").click(); T("Документы").click(); T("Договоры").wait_for(); shot("22files"); n=names(); ck(n.index("Файл 2.txt")<n.index("Файл 10.txt"),"natural order"); ck(any("<img" in x for x in n),"html in a file name is inert")

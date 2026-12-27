@@ -602,6 +602,20 @@ public class Syno {
         if (have <= 0 || have == size) return false;
         photo(space, name, size, mtime, "rename", src, pr); return true;
     }
+    /** The backup into a folder of the person's choice. The same rule: a taken name with another size belongs to another picture, and nothing on the NAS is overwritten. */
+    public boolean backupFile(String dir, String name, long size, long mtime, Source src, Progress pr) throws IOException {
+        int d = name.lastIndexOf('.'); if (d <= 0) d = name.length();
+        for (int i = 1; i < 1000; i++) {
+            String n = i == 1 ? name : name.substring(0, d) + " (" + i + ")" + name.substring(d); long have = sizeOf(dir + "/" + n);
+            if (have == size) return false; if (have < 0 && upload(dir, n, size, mtime, false, src, pr)) return true;
+        }
+        throw new IOException("STORAGE");
+    }
+    /** -1: there is no such file. */
+    private long sizeOf(String path) throws IOException {
+        Map<String, String> p = new LinkedHashMap<String, String>(); p.put("path", "[" + JSONObject.quote(path) + "]"); p.put("additional", "[\"size\"]"); JSONArray l; try { l = call("SYNO.FileStation.List", 2, "getinfo", p).optJSONArray("files"); } catch (ApiError e) { if (e.code == 408) return -1; throw e; }
+        JSONObject o = l == null ? null : l.optJSONObject(0), a = o == null ? null : o.optJSONObject("additional"); return a == null || !o.has("isdir") || o.has("code") ? -1 : a.optLong("size", -1);
+    }
     private JSONObject photo(String space, String name, long size, long mtime, String duplicate, Source src, Progress pr) throws IOException {
         Map<String, String> p = new LinkedHashMap<String, String>();
         p.put("name", JSONObject.quote(name)); p.put("duplicate", JSONObject.quote(duplicate)); p.put("folder", "[\"PhotoLibrary\"]");

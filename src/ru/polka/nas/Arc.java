@@ -11,6 +11,17 @@ import org.json.*;
 final class Arc {
     static String WEB = "https://github.com/AuxXxilium/", API = "https://api.github.com/repos/AuxXxilium/", RAW = "https://raw.githubusercontent.com/AuxXxilium/";
 
+    /** Work of ARC Control on the loader, in words. State: 1 goes on, 2 done, 3 failed, 0 nothing. */
+    static int state(JSONObject s) { String a = s.optString("status"); return a.equals("running") ? 1 : a.matches(".*(fail|error).*") ? 3 : a.matches(".*(success|done|finished).*") ? 2 : 0; }
+    static String job(JSONObject s, String kind) { String n = kind.equals("arc") ? "Arc" : kind.equals("arx") ? "Arx" : "загрузчика", j = s.optString("job"); return (j.equals("rebuild") ? "Пересборка " : "Обновление ") + n; }
+    static String step(JSONObject s) { String m = s.optString("message").trim(); return m.length() > 0 ? m : s.optString("step").trim().length() > 0 ? s.optString("step").trim() : "Идёт работа на NAS"; }
+    /** Title and text for the end. */
+    static String[] end(JSONObject s, String kind) {
+        boolean made = s.optString("job").equals("rebuild"); String n = kind.equals("arc") ? "Arc" : kind.equals("arx") ? "Arx" : "Загрузчик";
+        if (state(s) == 2) return new String[] { n + (made ? " пересобран" : " обновлён"), "Перезагрузите NAS, чтобы изменения заработали" };
+        String e = s.optString("error").trim(); if (e.length() == 0) e = s.optString("message").trim(); return new String[] { n + (made ? " не пересобран" : " не обновлён"), (e.length() > 0 ? e + ". " : "") + "Не перезагружайте NAS, сначала посмотрите журнал" };
+    }
+
     /** 5.0.9 < 5.0.16, 5.1.0b2 < 5.1.0b10 < 5.1.0. Unknown (empty) is older than anything. */
     static int cmp(String a, String b) {
         List<Long> x = parts(a), y = parts(b);

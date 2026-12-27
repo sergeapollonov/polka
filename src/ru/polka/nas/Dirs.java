@@ -11,6 +11,15 @@ final class Dirs {
         if (src.equals(ALL)) return ""; if (!src.equals(SOME)) return " AND relative_path LIKE 'DCIM/%'"; if (dirs.isEmpty()) return " AND 0";
         StringBuilder b = new StringBuilder(); for (String d : new TreeSet<String>(dirs)) b.append(b.length() > 0 ? "," : "").append(quote(d)); return " AND relative_path IN (" + b + ")";
     }
+    static final String PHONE = "phone", DATE = "date", FLAT = "flat";
+    /** The folder on the NAS for a picture that lies in this folder of the phone and was taken then: as on the phone, by year and month, or all together. */
+    static String place(String dest, String lay, String path, long taken, TimeZone z) {
+        StringBuilder b = new StringBuilder(dest); if (lay.equals(FLAT)) return dest;
+        if (lay.equals(DATE)) { Calendar c = new GregorianCalendar(z); c.setTimeInMillis(taken); return b.append(String.format(Locale.ROOT, "/%04d/%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1)).toString(); }
+        for (String s : path.split("/")) if (s.length() > 0 && !s.equals(".") && !s.equals("..")) b.append('/').append(s); return b.toString();
+    }
+    /** A folder the person chose, or nothing for Synology Photos. */
+    static String dest(String s) { s = s == null ? "" : s.replaceFirst("/+$", ""); return s.startsWith("/") && !(s + "/").contains("/../") && s.indexOf('\0') < 0 ? s : ""; }
     static boolean covers(String src, Collection<String> dirs, String path) { return src.equals(ALL) || (src.equals(SOME) ? dirs.contains(path) : path.regionMatches(true, 0, "DCIM/", 0, 5)); }
     private static long[] nums(String e) { int a = e.indexOf(':'), b = e.indexOf(':', a + 1); return new long[] { Long.parseLong(e.substring(0, a)), Long.parseLong(e.substring(a + 1, b)) }; }
     private static String path(String e) { return e.substring(e.indexOf(':', e.indexOf(':') + 1) + 1); }
