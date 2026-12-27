@@ -125,6 +125,10 @@ public class MainActivity extends Activity implements Transfers.Listener {
         web.getSettings().setTextZoom(Math.round(100 * c.fontScale));
         emit("dark", String.valueOf(dark()));
     }
+    /** The bar with "Copy" over marked text. Android leaves it on the screen when the text itself is gone. */
+    private ActionMode mark;
+    @Override public void onActionModeStarted(ActionMode m) { super.onActionModeStarted(m); mark = m; emit("marked", "true"); }
+    @Override public void onActionModeFinished(ActionMode m) { super.onActionModeFinished(m); if (mark == m) { mark = null; emit("marked", "false"); } }
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.__polka?window.__polka.back():false", new ValueCallback<String>() {
             public void onReceiveValue(String v) { if (!"true".equals(v)) moveTaskToBack(true); }
@@ -446,6 +450,7 @@ public class MainActivity extends Activity implements Transfers.Listener {
                 runOnUiThread(new Runnable() { public void run() { startActivity(i); } });
                 return null;
             }
+            case "unmark": runOnUiThread(new Runnable() { public void run() { ActionMode m = mark; mark = null; if (m != null) m.finish(); } }); return null;
             case "copy":
                 ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("link", a.getString("text")));
                 return null;

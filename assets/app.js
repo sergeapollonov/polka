@@ -125,6 +125,9 @@ function drawList(list, o) {
 
 /* ---- sheets (a stack, so the Back button closes the top one) ---- */
 const layers = [];
+/* A mark set in a text outlives the page it was on: Android goes on showing its bar with "Copy" over everything. So it is taken off whenever a page opens, closes or changes. */
+function unmark() { const s = getSelection(); if (!S.marked && (!s || s.isCollapsed)) return; if (s) s.removeAllRanges(); const a = document.activeElement; if (S.marked && a && a !== document.body) a.blur(); if (S.marked) { S.marked = false; native('unmark').catch(() => {}); } }
+['push', 'splice'].forEach(n => { layers[n] = function (...a) { unmark(); return Array.prototype[n].apply(this, a); }; });
 /* ---- room on the screen: a rail and two panes when there is width for them ---- */
 const D = { wide: false, low: false, fold: false, desk: false, rail: 0, split: 0, tall: {} };
 const wide = () => D.wide, SIDES = ['files', 'notes', 'transfers'];

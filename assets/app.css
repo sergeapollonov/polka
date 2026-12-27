@@ -330,4 +330,8 @@ label.f small{display:block;margin-top:5px;font-size:13.5px}label.f select{displ
 .row.long.said .nm,.row.long.said .mt{white-space:normal;overflow-wrap:anywhere}
 .said.new{background:var(--tint)}
 .card2.pads{margin:0 14px 12px;width:auto}
-.cpb{display:block;height:5px;margin:7px 14px 3px 0}.cpb i{display:block}.spage .row .mt:has(.cpb){white-space:normal}
+.cpr b{font-size:13px!important}.wideb .cpr{margin:0 -1px}.long8{font-size:10.6px!important;letter-spacing:-.035em!important}
+/* the notices give way to a sheet: at the bottom they would cover what it offers */
+body:has(.shade:not(.bye)) #link{bottom:auto;top:calc(12px + var(--st))}body:has(.shade:not(.bye)):has(#link) #toast{bottom:calc(94px + var(--sb))}
+.tsel{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;border-radius:16px;background:var(--ink);color:var(--ground);box-shadow:0 8px 24px #0008;z-index:13;font-size:14.5px;font-weight:600;white-space:nowrap}.tsel[hidden]{display:none}.tsel button{height:46px;padding:0 15px}.tsel button:last-child{padding:0 13px}.tsel svg{width:18px;height:18px;display:block}
+.cpl{display:flex;align-items:center;gap:12px;margin-top:14px}.cpl .bar{flex:1;margin:0!important}

@@ -118,7 +118,7 @@ public class Syno {
         if (only && route.equals(base)) route = seekFor(); return route;
     }
     /** The home NAS by https. Its certificate must be ours, so this also proves whose address that is; plain http proves nothing. */
-    private volatile String tls; private volatile long tlsBad; private volatile boolean proved;
+    private volatile String tls; private volatile long tlsBad; private volatile boolean proved; private volatile String tlsWhy = "";
     /** Set once the home address has been proved: from then on it is used only with a proof. In a strange network the same numbers may belong to anybody. */
     boolean proved() { return proved; } void demand(boolean on) { proved = on; }
     private String homeTls() { return homeTls(1500); }
@@ -126,7 +126,7 @@ public class Syno {
         String h = home; if (h == null || h.startsWith("https:") || System.currentTimeMillis() - tlsBad < 30000) return null;
         try { URL b = new URL(base); String host = new URL(h).getHost(); Set<Integer> ports = new LinkedHashSet<Integer>(); ports.add(5001); if (b.getProtocol().equals("https")) ports.add(b.getPort() < 0 ? 443 : b.getPort());
             for (int p : ports) { String u = "https://" + host + ":" + p; HttpURLConnection c = conn(u, HELLO, false);
-                try { c.setConnectTimeout(wait); c.setReadTimeout(Math.max(4000, wait * 2)); if (parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) { tls = u; proved = true; return u; } } catch (IOException e) { seenFp = null; } finally { c.disconnect(); } }
+                try { c.setConnectTimeout(wait); c.setReadTimeout(Math.max(4000, wait * 2)); if (parse(c, "SYNO.API.Info").has("SYNO.API.Auth")) { tls = u; proved = true; return u; } } catch (IOException e) { tlsWhy = p + " " + (seenFp != null ? "cert" : e.getClass().getSimpleName()); seenFp = null; } finally { c.disconnect(); } }
         } catch (IOException e) { }
         tlsBad = System.currentTimeMillis(); return null;
     }
@@ -362,7 +362,7 @@ public class Syno {
     private String sid(String at) { Sess s = sess.get(hostOf(at)); return s == null ? null : s.sid; }
     private String token(String at) { Sess s = sess.get(hostOf(at)); return s == null ? null : s.token; }
     /** For the report: how often it had to sign in again and why, no addresses. */
-    public String story() { return "\u0441\u0435\u0430\u043d\u0441\u043e\u0432 " + sess.size() + ", \u043f\u043e\u0432\u0442\u043e\u0440\u043d\u044b\u0445 \u0432\u0445\u043e\u0434\u043e\u0432 " + again + (lost.length() > 0 ? ", \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043a\u043e\u0434 " + lost : "") + (home != null && !home.startsWith("https:") && base.startsWith("https:") ? ", \u0434\u043e\u043c\u0430\u0448\u043d\u0438\u0439 https " + (tls != null ? "\u0435\u0441\u0442\u044c" : "\u043d\u0435\u0442") : "") + (barred > System.currentTimeMillis() ? ", \u0434\u043e\u043c\u0430\u0448\u043d\u0438\u0439 \u0430\u0434\u0440\u0435\u0441 \u043e\u0442\u043b\u043e\u0436\u0435\u043d" : ""); }
+    public String story() { return "\u0441\u0435\u0430\u043d\u0441\u043e\u0432 " + sess.size() + ", \u043f\u043e\u0432\u0442\u043e\u0440\u043d\u044b\u0445 \u0432\u0445\u043e\u0434\u043e\u0432 " + again + (lost.length() > 0 ? ", \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u043a\u043e\u0434 " + lost : "") + (home != null && !home.startsWith("https:") && base.startsWith("https:") ? ", \u0434\u043e\u043c\u0430\u0448\u043d\u0438\u0439 https " + (tls != null ? "\u0435\u0441\u0442\u044c" : "\u043d\u0435\u0442" + (tlsWhy.length() > 0 ? " (" + tlsWhy + ")" : "")) : "") + (barred > System.currentTimeMillis() ? ", \u0434\u043e\u043c\u0430\u0448\u043d\u0438\u0439 \u0430\u0434\u0440\u0435\u0441 \u043e\u0442\u043b\u043e\u0436\u0435\u043d" : ""); }
 
     private static boolean expired(ApiError e) { return e.code == 106 || e.code == 107 || e.code == 119 || e.code == 150; } // 150: signed in from another address, as after a change of network
 
