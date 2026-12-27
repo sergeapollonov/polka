@@ -83,20 +83,20 @@ const pdfPic = (f, big) => '/pdf?s=' + (big ? 'large' : 'small') + '&t=' + f.mti
 const pdfQ = []; let pdfBusy = false;
 const pdfNext = () => { if (pdfBusy) return; let i; while ((i = pdfQ.shift()) && !i.isConnected); if (!i) return; pdfBusy = true; const end = () => { pdfBusy = false; pdfNext(); }; i.addEventListener('load', end, { once: true }); i.addEventListener('error', end, { once: true }); i.src = i._src; };
 const pdfIo = new IntersectionObserver(es => { es.forEach(e => { const i = e.target, k = pdfQ.indexOf(i); if (e.isIntersecting) { if (!i.src && k < 0) pdfQ.push(i); } else if (k >= 0) pdfQ.splice(k, 1); }); pdfNext(); });
-function glyph(f) {
+function glyph(f, mid) {
   const g = h('span', { className: 'gl' }), k = kind(f);
   if (f.dir) g.append(h('span', { className: 'dir' }));
   else { g.append(h('span', { className: 'leaf', style: { '--c': 'var(--' + k + ')' } }, ext(f.name).slice(0, 4)));
     if ((k === 'img' || k === 'vid' || k === 'pdf' && f.path && f.size > 0 && !f.off) && (f.id || f.path)) { const i = h('img', { alt: '', loading: 'lazy', on: { error: () => i.remove() } });
-      if (k === 'pdf') { i.removeAttribute('loading'); i.style.opacity = 0; i._src = pdfPic(f); i.addEventListener('load', () => { i.style.opacity = 1; }); pdfIo.observe(i); } else i.src = f.id ? '/local?id=' + f.id : '/thumb?s=small&t=' + f.mtime + '&p=' + encodeURIComponent(f.path); g.append(i); if (k === 'vid') g.append(h('span', { className: 'pl' }, ic('play'))); } }
+      if (k === 'pdf') { i.removeAttribute('loading'); i.style.opacity = 0; i._src = pdfPic(f); i.addEventListener('load', () => { i.style.opacity = 1; }); pdfIo.observe(i); } else i.src = f.id ? '/local?id=' + f.id : '/thumb?s=' + (mid ? 'medium' : 'small') + '&t=' + f.mtime + '&p=' + encodeURIComponent(f.path) + (k === 'vid' ? '&v=1' : ''); g.append(i); if (k === 'vid') g.append(h('span', { className: 'pl' }, ic('play'))); } }
   return g;
 }
 const tick = on => h('span', { className: 'tick' + (on ? ' on' : '') }, ic('check'));
 let held = false; // a long press redraws the list under the finger, so the click that follows must be ignored wherever it lands
 document.addEventListener('pointerdown', () => { held = false; }, true);
-/* o: sort, grid (tiles), cards (folders as cards, files as rows), neither: narrow rows, key(f), sel (Set or null), tap(f), hold(f), more(f), sub(f) */
+/* o: sort, grid (tiles), cards (folders as cards; files too, with a big picture, where most of them are photos and films, otherwise as rows), neither: narrow rows, key(f), sel (Set or null), tap(f), hold(f), more(f), sub(f) */
 function drawList(list, o) {
-  const box = h('div'); let at = 0, last = null, wrap = box; const max = list.reduce((m, f) => f.dir ? m : Math.max(m, f.size), 1), count = {}; let boxed = false;
+  const box = h('div'); let at = 0, last = null, wrap = box; const max = list.reduce((m, f) => f.dir ? m : Math.max(m, f.size), 1), count = {}; let boxed = false; const files_ = list.filter(f => !f.dir), album = o.cards && !o.sub && files_.length > 0 && files_.filter(f => /^(img|vid)$/.test(kind(f))).length * 2 > files_.length;
   list.forEach(f => { const g = groupOf(f, o.sort); count[g] = (count[g] || 0) + 1; });
   const end = h('div', { className: 'pad' });
   const one = f => {
@@ -108,6 +108,7 @@ function drawList(list, o) {
     const p = { role: o.sel ? 'checkbox' : 'button', tabIndex: 0, 'aria-label': f.name + (f.dir ? ', папка' : ', ' + bytes(f.size)), 'aria-checked': o.sel ? String(!!on) : null, on: press, 'data-k': o.key(f) };
     if (o.grid) return h('div', { ...p, className: 'cell' + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, f.dir ? '' : bytes(f.size)), o.sel && tick(on));
     if (o.cards && f.dir && !o.sub) return h('div', { ...p, className: 'box' + (on ? ' sel' : '') }, h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, !f.off && offOf(f.path) ? 'На телефоне' : when(f.mtime).split(',')[0])), o.sel ? tick(on) : o.more && h('button', { className: 'ib', 'aria-label': 'Действия: ' + f.name, on: { click: e => { e.stopPropagation(); o.more(f); }, pointerdown: e => e.stopPropagation() } }, ic('more')));
+    if (album && !f.dir) return h('div', { ...p, className: 'box med' + (on ? ' sel' : '') }, glyph(f, true), h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, meta)), o.sel ? tick(on) : o.more && h('button', { className: 'ib', 'aria-label': 'Действия: ' + f.name, on: { click: e => { e.stopPropagation(); o.more(f); }, pointerdown: e => e.stopPropagation() } }, ic('more')));
     const lean = f.dir && !o.sub; // a folder needs one line, so that many of them fit on the screen
     return h('div', { ...p, className: 'row' + (o.sub || o.cards ? '' : lean ? ' dirr' : ' filer') + (on ? ' sel' : '') }, glyph(f), h('span', { className: 'txt' }, h('span', { className: 'nm' }, f.name), h('span', { className: 'mt' }, lean ? !f.off && offOf(f.path) ? 'На телефоне' : when(f.mtime).split(',')[0] : meta),
       o.sort.by === 'size' && !f.dir && f.size / max >= 0.01 && h('span', { className: 'weigh', style: { width: Math.max(1, f.size / max * 100) + '%' } })),
@@ -115,7 +116,7 @@ function drawList(list, o) {
   };
   const more = n => { const stop = Math.min(list.length, at + n);
     for (; at < stop; at++) { const f = list[at], g = groupOf(f, o.sort);
-      const b = !!(o.cards && f.dir && !o.sub); if (g !== last || !at || b !== boxed) { const same = g === last && at; boxed = b; last = g; if (g && !same) box.append(h('div', { className: 'group' }, g, h('span', null, count[g]))); wrap = box; if (b) box.append(wrap = h('div', { className: 'boxes' })); if (o.grid) box.append(wrap = h('div', { className: 'grid' })); }
+      const b = o.cards && !o.sub && (f.dir ? 1 : album ? 2 : 0) || 0; if (g !== last || !at || b !== boxed) { const same = g === last && at; boxed = b; last = g; if (g && !same) box.append(h('div', { className: 'group' }, g, h('span', null, count[g]))); wrap = box; if (b) box.append(wrap = h('div', { className: 'boxes' + (b === 2 ? ' meds' : '') })); if (o.grid) box.append(wrap = h('div', { className: 'grid' })); }
       wrap.append(one(f)); } };
   more(120);
   const root = h('div', null, box, end);
@@ -127,14 +128,16 @@ function drawList(list, o) {
 const layers = [];
 /* A mark set in a text outlives the page it was on: Android goes on showing its bar with "Copy" over everything. So it is taken off whenever a page opens, closes or changes. */
 function unmark() { const s = getSelection(); if (!S.marked && (!s || s.isCollapsed)) return; if (s) s.removeAllRanges(); const a = document.activeElement; if (S.marked && a && a !== document.body) a.blur(); if (S.marked) { S.marked = false; native('unmark').catch(() => {}); } }
-['push', 'splice'].forEach(n => { layers[n] = function (...a) { unmark(); return Array.prototype[n].apply(this, a); }; });
+['push', 'splice'].forEach(n => { layers[n] = function (...a) { unmark(); queueMicrotask(cover); return Array.prototype[n].apply(this, a); }; });
+/* What lies under a page is hidden for good, not only covered: while a page comes in or the keyboard changes the height, the phone shows for a moment whatever is there. Hidden this way it keeps its place in the list. */
+function cover() { const p = layers.map(l => l.el).filter(e => e && e.classList && e.classList.contains('spage') && !(D.wide && (e.classList.contains('master') || e.classList.contains('finder')))), top = p[p.length - 1], at = top ? layers.findIndex(l => l.el === top) : -1; $('#app').classList.toggle('under', !!top && !D.wide); layers.forEach((l, i) => { if (l.el && l.el.classList) l.el.classList.toggle('under', i < at && (!D.wide || p.includes(l.el))); }); }
 /* ---- room on the screen: a rail and two panes when there is width for them ---- */
 const D = { wide: false, low: false, fold: false, desk: false, rail: 0, split: 0, tall: {} };
 const wide = () => D.wide, SIDES = ['files', 'notes', 'transfers'];
 function measure() { const W = innerWidth, r = document.documentElement; D.tall[W] = Math.max(D.tall[W] || 0, innerHeight); const H = D.tall[W]; // the keyboard takes height away, which must not change the layout
   const was = D.key; D.wide = W >= 600; D.low = D.wide && H < 480; D.fold = D.wide && !D.low && W < 1100 && W / H > .78 && W / H < 1.3; D.desk = W >= 1000 && !D.low && !D.fold; D.rail = D.low ? 68 : 88;
   D.split = Math.round(D.fold ? W / 2 : D.low ? D.rail + (W - D.rail) * .46 : D.desk && S.tab === 'files' && !S.up && W2.on ? D.rail + (W - D.rail) / 2 : D.desk && S.tab === 'files' && !S.up ? W - 400 : D.rail + Math.min((W - D.rail) * .5, Math.max(340, (W - D.rail) * .42))); // on a foldable the panes meet exactly at the hinge
-  for (const k of ['wide', 'low', 'fold', 'desk']) r.classList.toggle(k, D[k]); r.style.setProperty('--rail', D.wide ? D.rail + 'px' : '0px'); r.style.setProperty('--split', D.wide ? D.split + 'px' : '0px'); D.key = [D.wide, D.low, D.fold, D.desk].join(); return was !== D.key; }
+  for (const k of ['wide', 'low', 'fold', 'desk']) r.classList.toggle(k, D[k]); r.style.setProperty('--rail', D.wide ? D.rail + 'px' : '0px'); r.style.setProperty('--split', D.wide ? D.split + 'px' : '0px'); D.key = [D.wide, D.low, D.fold, D.desk].join(); if (was !== D.key) cover(); return was !== D.key; }
 let from = null; // the page the last touch was on: it decides whether a new page opens over it or takes the right pane
 const pageOf = e => { const s = e && e.closest && e.closest('.shade'); if (s) return s._from; const p = e && e.closest && e.closest('.spage,.tpage'); return p ? layers.find(l => l.el === p || l.page === p) || null : null; };
 ['pointerdown', 'keydown'].forEach(n => document.addEventListener(n, e => { from = pageOf(e.target); }, true));

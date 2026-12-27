@@ -17,7 +17,7 @@ final class Thumbs {
         if (f.length() > 0) return f;
         dir.mkdirs();
         // The size asked for may be missing on the NAS: a smaller one is better than nothing.
-        String[] sizes = size.equals("xl") ? new String[] { "xl", "m", "sm" } : size.equals("large") ? new String[] { "large", "medium" } : size.equals("m") ? new String[] { "m", "sm" } : space != null ? new String[] { "sm", "m" } : new String[] { "small", "medium" };
+        String[] sizes = size.equals("xl") ? new String[] { "xl", "m", "sm" } : size.equals("large") ? new String[] { "large", "medium" } : size.equals("medium") ? new String[] { "medium", "large", "small" } : size.equals("m") ? new String[] { "m", "sm" } : space != null ? new String[] { "sm", "m" } : new String[] { "small", "medium" };
         IOException last = null;
         gate.acquireUninterruptibly();
         try {

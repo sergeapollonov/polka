@@ -8,10 +8,12 @@ final class Feed implements Closeable {
     /** Opens the file from a byte; tells its whole size. */
     interface Door { Piece open(long from) throws IOException; }
     static final class Piece { final InputStream in; final long size; final Closeable end; Piece(InputStream in, long size, Closeable end) { this.in = in; this.size = size; this.end = end; } }
-    static final int BLOCK = 256 * 1024, KEEP = 64, AHEAD = 24;
+    static final int BLOCK = 256 * 1024, KEEP = 64, AHEAD = 24; private final int ahead;
     private final Door door; private final LinkedHashMap<Long, byte[]> have = new LinkedHashMap<Long, byte[]>(16, .75f, true) { @Override protected boolean removeEldestEntry(Map.Entry<Long, byte[]> e) { return size() > KEEP; } };
     private long size = -1, need = 0, turn = 0; private boolean closed; private IOException bad; private Piece piece; int opened;
-    Feed(Door d) { door = d; Thread t = new Thread("feed") { public void run() { load(); } }; t.setDaemon(true); t.start(); }
+    Feed(Door d) { this(d, AHEAD); }
+    /** ahead: how many pieces are fetched before they are asked for. */
+    Feed(Door d, int ahead) { door = d; this.ahead = ahead; Thread t = new Thread("feed") { public void run() { load(); } }; t.setDaemon(true); t.start(); }
 
     synchronized long size() throws IOException { while (size < 0) { if (closed) throw new IOException("closed"); if (bad != null) throw bad; nap(); } return size; }
     private void nap() throws IOException { try { wait(); } catch (InterruptedException e) { throw new InterruptedIOException(); } }
@@ -28,7 +30,7 @@ final class Feed implements Closeable {
         for (;;) { if (closed) throw new IOException("closed"); byte[] b = have.get(n); if (b != null) return b; if (bad != null) { IOException e = bad; bad = null; notifyAll(); throw e; } nap(); }
     }
     /** The next piece worth having, or -1 when there is enough. */
-    private long next() { if (size < 0) return 0; if (size == 0) return -1; long last = (size - 1) / BLOCK; for (long n = need; n <= last && n < need + AHEAD; n++) if (!have.containsKey(n)) return n; return -1; }
+    private long next() { if (size < 0) return 0; if (size == 0) return -1; long last = (size - 1) / BLOCK; for (long n = need; n <= last && n < need + ahead; n++) if (!have.containsKey(n)) return n; return -1; }
     private void load() {
         long pos = -1; int tries = 0;
         for (;;) {
@@ -43,7 +45,7 @@ final class Feed implements Closeable {
         }
     }
     /** The reader has jumped away from what is being loaded. */
-    private boolean far(long n) { return n < need || n >= need + AHEAD; }
+    private boolean far(long n) { return n < need || n >= need + ahead; }
     private void shut() { Piece p; synchronized (this) { p = piece; piece = null; } if (p != null) try { p.end.close(); } catch (IOException e) { } }
     /** Comes from the main thread: the connection is dropped elsewhere. */
     @Override public void close() { synchronized (this) { if (closed) return; closed = true; have.clear(); notifyAll(); } new Thread() { public void run() { shut(); } }.start(); }

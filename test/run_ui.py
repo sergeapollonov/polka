@@ -48,6 +48,8 @@ def handle(page,m,a):
     if m=="saidClear": st["said"]=[]; return None
     if m=="story": return "сеансов 1, повторных входов 0"
     if m=="news": NW.update(asked=True,on=a["on"],push=bool(a.get("push"))); return NW
+    if m=="frames": return {"made":0,"failed":0,"why":""}
+    if m=="voice": return ""
     if m=="newsLook":
         st["looks"]=st.get("looks",0)+1
         if st.get("nonews"): raise Exception("github")
@@ -165,7 +167,7 @@ def main():
         except Exception as e: return {"ok":False,"v":str(e)}
     pg.expose_binding("pyN",nat); pg.add_init_script("window.polkaNative={call:(i,m,a)=>pyN(m,a).then(r=>{__polka.res(i,r.ok,r.v);if('mus' in r)__polka.ev('music',r.mus)})}")
     ev=lambda n,v:pg.evaluate("([n,v])=>__polka.ev(n,v)",[n,v]); shot=lambda n:(pg.wait_for_timeout(350),pg.screenshot(path=f"/tmp/s/{n}.png"))
-    T=lambda s,**k:pg.get_by_text(s,**k).first; B=lambda s,**k:pg.get_by_role("button",name=s,**k).first; names=lambda:pg.eval_on_selector_all(".row .nm,.cell .nm,.box .nm","e=>e.map(x=>x.textContent)")
+    T=lambda s,**k:pg.get_by_text(s,**k).locator("visible=true").first; B=lambda s,**k:pg.get_by_role("button",name=s,**k).first; names=lambda:pg.eval_on_selector_all(".row .nm,.cell .nm,.box .nm","e=>e.map(x=>x.textContent)")
     def ck(x,n): print("PASS" if x else "FAIL",n)
     D=lambda s:pg.locator(".dock nav button",has_text=s); back=lambda:(pg.evaluate("__polka.back()"),pg.wait_for_timeout(300)); W=pg.wait_for_timeout
     pg.goto("https://polka.local/index.html"); shot("01login"); B("192.168.1.10").click(); ck(pg.get_by_label("Адрес NAS").input_value()=="https://192.168.1.10:5001","NAS found in the network")

@@ -4,7 +4,7 @@ import android.content.*;
 import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.pdf.PdfRenderer;
-import android.media.ExifInterface;
+import android.media.*;
 import android.net.*;
 import android.os.*;
 import java.io.*;
@@ -28,6 +28,27 @@ final class Pics {
         } finally { one.release(); if (t != null) t.delete(); }
     }
 
+    /** Of the pictures that the NAS has not made: how many were made here, how many were not and why. No names. */
+    static volatile int made, failed; static volatile String why = "";
+    private static final Semaphore film = new Semaphore(2);
+    /** A frame of a video whose picture the NAS does not have, as happens with HEVC. Only the index and the first frames are read, but that is still a megabyte or more, so not over mobile data. The result is kept as the picture that was missing. */
+    static void frame(Context c, Syno s, File dir, String space, String key, String id) throws Exception {
+        String[] sizes = space == null ? new String[] { "small", "medium", "large" } : new String[] { "sm", "m", "xl" }; File first = Thumbs.file(s, dir, space, "frame", key, id), skip = new File(first.getPath() + ".no"); if (first.length() == 0) {
+            if (skip.exists() && System.currentTimeMillis() - skip.lastModified() < 86400000L) throw new IOException("NOT_IMAGE"); if (((ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE)).isActiveNetworkMetered()) throw new IOException("METERED"); film.acquire(); Feed f = null; MediaMetadataRetriever r = null;
+            try { if (first.length() == 0) { Stream.Entry e = new Stream.Entry(); e.api = s; if (space != null) { e.name = space + ".Download"; e.ver = 1; e.params = Syno.photoParams(Long.parseLong(id), key); } else { e.name = "SYNO.FileStation.Download"; e.ver = 2; e.params = Syno.fileParams(id); }
+                final Feed g = f = new Feed(Peek.door(e), 2); g.size(); dir.mkdirs(); r = new MediaMetadataRetriever(); Bitmap b = null; final boolean[] cut = { false };
+                try { r.setDataSource(new MediaDataSource() { @Override public int readAt(long at, byte[] to, int off, int len) throws IOException { try { return g.read(at, to, off, len); } catch (IOException x) { cut[0] = true; throw x; } } @Override public long getSize() throws IOException { return g.size(); } @Override public void close() { g.close(); } }); b = still(r, 1000000L); if (b == null) b = still(r, 0); } catch (RuntimeException x) { why = x.getClass().getSimpleName(); }
+                if (b == null && cut[0]) throw new IOException("CLOSED"); // the net, not the film
+                if (b == null) { failed++; if (why.length() == 0) why = "нет кадра"; skip.createNewFile(); skip.setLastModified(System.currentTimeMillis()); throw new IOException("NOT_IMAGE"); }
+                Thumbs.write(first, new ByteArrayInputStream(jpeg(b, 82))); b.recycle(); made++; } }
+            finally { film.release(); if (r != null) try { r.release(); } catch (Exception x) { } if (f != null) f.close(); } }
+        for (String z : sizes) { File t = Thumbs.file(s, dir, space, z, key, id); if (t.length() == 0) Thumbs.write(t, new FileInputStream(first)); }
+    }
+    private static Bitmap still(MediaMetadataRetriever r, long at) {
+        int w = 0, h = 0; try { w = Integer.parseInt(r.extractMetadata(18)); h = Integer.parseInt(r.extractMetadata(19)); } catch (RuntimeException e) { } // width and height
+        if (Math.max(w, h) > 1280) try { double k = 1280.0 / Math.max(w, h); Bitmap b = (Bitmap) MediaMetadataRetriever.class.getMethod("getScaledFrameAtTime", long.class, int.class, int.class, int.class).invoke(r, at, 2, (int) (w * k), (int) (h * k)); if (b != null) return b; } catch (Exception e) { } // API 27
+        return r.getFrameAtTime(at, 2);
+    }
     static Uri media(long id, boolean video) { return ContentUris.withAppendedId(Uri.parse("content://media/external/" + (video ? "video" : "images") + "/media"), id); }
     /** What the phone gallery has got lately. Times are the wall clock, as in Photos. */
     static JSONArray recent(Context c, int days) throws Exception {

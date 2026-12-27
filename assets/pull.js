@@ -8,17 +8,20 @@ function pullJob(box) {
   return { files: () => reload(), nas: () => { newsNow(); return nasLoad(); }, photos: F.view === 'map' && !F.open ? null : () => photosReload(), notes: () => notesLoad() }[S.tab] || null;
 }
 (() => {
+  /* The browser may start to scroll by itself before a page hears of the finger, and then nothing is left of the gesture. So at the very top it is only let to scroll the other way: the class is taken off there and put back below. */
+  document.addEventListener('scroll', e => { const b = e.target; if (b.classList && b.classList.contains('scroll')) b.classList.toggle('low', b.scrollTop > 0); }, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', () => { drop(); busy = false; gone(); });
   let box, job, x = 0, y = 0, d = 0, on = false, busy = false, el = null;
   const place = (v, spin) => { if (!el) { el = h('div', { className: 'pull', 'aria-hidden': 'true' }, ic('redo')); document.body.append(el); } el.style.transform = 'translate(-50%,' + Math.round(v) + 'px)'; el.style.opacity = String(Math.min(1, v / 40)); el.classList.toggle('go', !!spin); el.classList.toggle('ok', v >= PULL * .75); el.firstChild.style.transform = spin ? '' : 'rotate(' + Math.round(v * 3) + 'deg)'; };
   const drop = () => { document.removeEventListener('touchmove', move); box = job = null; on = false; d = 0; }, gone = () => { if (el) { el.remove(); el = null; } };
   function move(e) {
     if (e.touches.length !== 1) { drop(); return gone(); } const t = e.touches[0], dx = t.clientX - x, dy = t.clientY - y;
-    if (!on) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; if (dy <= Math.abs(dx) * 1.3 || box.scrollTop > 0 || !e.cancelable) return drop(); on = true; const r = box.getBoundingClientRect(); place(0); el.style.top = Math.max(0, r.top - 44) + 'px'; el.style.left = r.left + r.width / 2 + 'px'; }
+    if (!on) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; if (dy <= Math.abs(dx) * 1.3 || box.scrollTop > 0) return drop(); on = true; const r = box.getBoundingClientRect(); place(0); el.style.top = Math.max(0, r.top - 44) + 'px'; el.style.left = r.left + r.width / 2 + 'px'; }
     if (e.cancelable) e.preventDefault(); d = Math.max(0, dy - 8); d = d < 120 ? d * .6 : 72 + (d - 120) * .2; place(d);
   }
-  document.addEventListener('touchstart', e => { if (busy || e.touches.length !== 1) return drop(); const t = e.target; box = t.closest && t.closest('.scroll'); if (!box || box.scrollTop > 0 || t.closest('input,textarea,select,.xterm,canvas')) return drop();
+  document.addEventListener('touchstart', e => { if (busy || e.touches.length !== 1) return drop(); const t = e.target; if (on) { drop(); gone(); } box = t.closest && t.closest('.scroll'); if (!box || box.scrollTop > 0 || t.closest('input,textarea,select,.xterm,canvas')) return drop();
     for (let n = t; n && n !== box; n = n.parentElement) if (n.scrollTop > 0 || n.scrollHeight > n.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(n).overflowY)) return drop();
     job = pullJob(box); if (!job) return drop(); x = e.touches[0].clientX; y = e.touches[0].clientY; document.addEventListener('touchmove', move, { passive: false }); }, { passive: true });
-  document.addEventListener('touchend', async () => { if (!on) return drop(); const run = d >= PULL * .75 && job; drop(); if (!run) return gone(); busy = true; place(PULL * .75, true); if (navigator.vibrate) navigator.vibrate(10); try { await Promise.all([Promise.race([Promise.resolve(run()), wait(15000)]), wait(450)]); } catch (e) {} busy = false; gone(); }, { passive: true });
+  document.addEventListener('touchend', async () => { if (!on) return drop(); const run = d >= PULL * .75 && job; drop(); if (!run) return gone(); const mine = busy = {}; place(PULL * .75, true); if (navigator.vibrate) navigator.vibrate(10); try { await Promise.all([Promise.race([Promise.resolve(run()), wait(15000)]), wait(450)]); } catch (e) {} if (busy === mine) { busy = false; gone(); } }, { passive: true });
   document.addEventListener('touchcancel', () => { drop(); if (!busy) gone(); }, { passive: true });
 })();
