@@ -11,8 +11,8 @@ import org.json.*;
 /** The sound of the camera that is being watched. One thread listens to the NAS, another plays: a server hangs up on whoever reads slowly. When the stream breaks off, it is opened again. Lives as long as the page asks about it: a few seconds after the page is gone or hidden it falls silent by itself. */
 final class Heard implements AudioManager.OnAudioFocusChangeListener {
     private static Heard now; static final long IDLE = 7000;
-    /** Some cameras keep up the sound only together with the picture; what has worked is remembered until the app is closed. */
-    private static volatile boolean both;
+    /** Many servers hang up after a few seconds on whoever takes the sound without the picture, so the picture is taken too and thrown away. True: this one did better without it, which is remembered until the app is closed. */
+    private static volatile boolean alone;
     private final int cam; private final AudioManager am; private volatile long asked = System.currentTimeMillis(); private volatile String st = "wait", why = "", note = ""; private volatile boolean over; private volatile Rtsp r; private volatile int breaks, frames;
     private static final class Bit { Rtsp.Kind k; byte[] b; } private final ArrayBlockingQueue<Bit> line = new ArrayBlockingQueue<Bit>(200);
     private Heard(AudioManager am, final Syno s, int cam) { this.am = am; this.cam = cam;
@@ -24,13 +24,13 @@ final class Heard implements AudioManager.OnAudioFocusChangeListener {
     @Override public void onAudioFocusChange(int f) { if (f == AudioManager.AUDIOFOCUS_LOSS || f == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) close(); }
 
     private void hear(Syno s) throws IOException, JSONException {
-        int empty = 0, brief = 0; boolean wide = both;
+        int empty = 0, brief = 0; boolean wide = !alone;
         while (!over) { long t = System.currentTimeMillis(); final int had = frames; IOException bad = null;
             try { r = new Rtsp(Cams.loud(s, cam), wide); if (over) { r.close(); return; } final Rtsp x = r; x.play(new Rtsp.Sink() { public boolean sound(Rtsp.Kind k, byte[] b, int off, int len) { Bit i = new Bit(); i.k = k; i.b = Arrays.copyOfRange(b, off, off + len); while (!line.offer(i)) line.poll(); frames++; if (System.currentTimeMillis() - asked > IDLE) close(); return !over; } }); } // better a gap than to fall behind for ever
             catch (IOException e) { bad = e; } finally { if (r != null) r.close(); }
-            if (over) return; String e = bad == null ? "" : String.valueOf(bad.getMessage()); boolean got = frames > had; if (!got && !(e.equals("CAM drop") || e.equals("CAM port") && frames > 0)) throw bad; // it says why it cannot
+            if (over) return; String e = bad == null ? "" : String.valueOf(bad.getMessage()); boolean got = frames > had; if (!got && wide && frames == 0 && e.matches("CAM (rtsp\\d+|drop)") && breaks == 0) { breaks++; wide = false; alone = true; continue; } if (!got && !(e.equals("CAM drop") || e.equals("CAM port") && frames > 0)) throw bad; // it says why it cannot
             long lived = System.currentTimeMillis() - t; breaks++; note = (r == null ? "" : r.about()) + ", \u043e\u0431\u0440\u044b\u0432\u043e\u0432 " + breaks + ", \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0438\u0439 \u0447\u0435\u0440\u0435\u0437 " + lived / 1000 + " \u0441" + (wide ? ", \u0432\u043c\u0435\u0441\u0442\u0435 \u0441 \u043a\u0430\u0440\u0442\u0438\u043d\u043a\u043e\u0439" : "");
-            if (got) empty = 0; else if (++empty > 3) throw new IOException("CAM drop"); if (lived < 20000 && !wide && ++brief > 1) wide = both = true; if (empty > 0 || lived < 700) try { Thread.sleep(400L * Math.max(1, empty)); } catch (InterruptedException x) { return; } }
+            if (got) empty = 0; else if (++empty > 3) throw new IOException("CAM drop"); if (lived < 20000 && ++brief > 1) { alone = wide; wide = !wide; brief = 0; } if (empty > 0 || lived < 700) try { Thread.sleep(400L * Math.max(1, empty)); } catch (InterruptedException x) { return; } }
     }
     @SuppressWarnings("deprecation") private void play() throws IOException {
         AudioTrack t = null; MediaCodec dec = null; Rtsp.Kind now = null; long n = 0; final MediaCodec.BufferInfo i = new MediaCodec.BufferInfo();

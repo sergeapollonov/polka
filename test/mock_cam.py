@@ -73,11 +73,11 @@ def handle(s,q,n,m):
 
 # ---- RTSP: a camera with video and sound, everything in one connection
 import socket,threading,hashlib,struct,re as _re
-R=dict(live=False,strict=False,cut=0,chan=0,rr=0,codec="PCMU",auth="digest",audio=True,n=60,drop=False,log=[],raw=b"",aus=[])
+R=dict(alone=0,nofilm=False,live=False,strict=False,cut=0,chan=0,rr=0,codec="PCMU",auth="digest",audio=True,n=60,drop=False,log=[],raw=b"",aus=[])
 def rtsp(port):
     v=socket.socket(); v.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); v.bind(("127.0.0.1",port)); v.listen(5)
     def one(k):
-        f=k.makefile("rb"); md=lambda x:hashlib.md5(x.encode()).hexdigest()
+        film=False; f=k.makefile("rb"); md=lambda x:hashlib.md5(x.encode()).hexdigest()
         try:
             while True:
                 l=f.readline().decode("latin1")
@@ -97,7 +97,8 @@ def rtsp(port):
                     b="v=0\r\no=- 0 0 IN IP4 10.13.13.9\r\ns=x\r\na=control:*\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=control:trackID=1\r\n"+(d if R["audio"] else "")
                     k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Content-Base: rtsp://127.0.0.1:%d/Sms=1.unicast/\r\nContent-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s"%(port,len(b),b)).encode())
                 elif w=="OPTIONS": k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Public: OPTIONS, DESCRIBE, SETUP, PLAY, GET_PARAMETER\r\nServer: Mock/1.0\r\n\r\n").encode())
-                elif w=="SETUP": ch=R["chan"] if u.endswith("2") else 2; k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Transport: RTP/AVP/TCP;unicast;interleaved=%d-%d"%(ch,ch+1)+"\r\nSession: 77;timeout=6\r\n\r\n").encode())
+                elif w=="PLAY" and film and R["nofilm"]: k.sendall(("RTSP/1.0 454 Session Not Found\r\n"+c+"\r\n").encode())
+                elif w=="SETUP": film=film or not u.endswith("2"); ch=R["chan"] if u.endswith("2") else 2; k.sendall(("RTSP/1.0 200 OK\r\n"+c+"Transport: RTP/AVP/TCP;unicast;interleaved=%d-%d"%(ch,ch+1)+"\r\nSession: 77;timeout=6\r\n\r\n").encode())
                 elif w=="PLAY":
                     assert h["session"]=="77"; P={"PCMU":0,"PCMA":97,"AAC":98}[R["codec"]]; pk=lambda ch,b:b"$"+bytes([ch])+struct.pack(">H",len(b))+b; o=b"RTSP/1.0 200 OK\r\n"+c.encode()+b"\r\n"
                     if R["live"]:
@@ -122,7 +123,7 @@ def rtsp(port):
                         threading.Thread(target=ear,daemon=True).start()
                         while True:
                             now=time.time()
-                            if R["strict"] and now-st[1]>2.6 or R["cut"] and now-st[0]>R["cut"]/1000: k.shutdown(socket.SHUT_RDWR); return
+                            if R["strict"] and now-st[1]>2.6 or R["cut"] and now-st[0]>R["cut"]/1000 or R["alone"] and not film and now-st[0]>R["alone"]/1000: k.shutdown(socket.SHUT_RDWR); return
                             while i*.02<now-st[0]+.2: k.sendall(pk(ch,struct.pack(">BBHII",0x80,P,i&65535,i*160,9)+bytes([i%200+20])*160)); i+=1
                             time.sleep(.02)
                     if R["codec"]=="AAC":

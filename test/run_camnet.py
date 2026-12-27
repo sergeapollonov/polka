@@ -18,8 +18,8 @@ class Ctl(http.server.BaseHTTPRequestHandler):
             elif k=="frames": K.C[k]=int(v)
             elif k=="codec": K.R[k]=v; K.R["raw"]=RAW.get(v,b"")
             elif k=="auth": K.R[k]=v
-            elif k in("audio","drop","live","strict"): K.R[k]=v=="1"
-            elif k in("cut","chan"): K.R[k]=int(v)
+            elif k in("audio","drop","live","strict","nofilm"): K.R[k]=v=="1"
+            elif k in("cut","chan","alone"): K.R[k]=int(v)
             elif k=="rr": r=str(K.R["rr"])
             elif k=="rtsp": r=" ".join("%s:%s"%(a,b) for a,b,_,_ in K.R["log"]); K.R["log"].clear()
             else: K.C[k]=v if k=="age" else v=="1"
